@@ -184,3 +184,14 @@ jest.mock('@expo-google-fonts/inter-tight', () => ({
   InterTight_600SemiBold: 'InterTight_600SemiBold',
   InterTight_700Bold: 'InterTight_700Bold',
 }));
+
+// expo-image-picker: el alta de jinete elige dos fotos del DNI. Acá sólo
+// importa el contrato con la pantalla —permiso y `{canceled, assets}`—, así que
+// el default es «permiso dado, cancelado»: cada test que quiera una foto pisa
+// el mock con la suya. Sin esto, el módulo nativo no carga en jsdom.
+jest.mock('expo-image-picker', () => ({
+  requestCameraPermissionsAsync: jest.fn(async () => ({ granted: true })),
+  requestMediaLibraryPermissionsAsync: jest.fn(async () => ({ granted: true })),
+  launchCameraAsync: jest.fn(async () => ({ canceled: true })),
+  launchImageLibraryAsync: jest.fn(async () => ({ canceled: true })),
+}));

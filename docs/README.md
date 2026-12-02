@@ -30,6 +30,7 @@ Ese puerto no se publica al host, así que se consulta desde adentro: `docker ex
 - **Enteros del request** (ids de la URL, `limit`, `offset`, filtros numéricos): se leen como el `(int)` de PHP 5.6, el de `/api`. Espacios iniciales, signo, los dígitos del principio, y el resto se descarta. **Sin exponente ni decimales**: `2e1` ⇒ `2`, `2057.9` ⇒ `2057`, `12abc` ⇒ `12`, `abc` ⇒ `0`.
 - **Paginación**: `limit` y `offset` en query string. Los rangos válidos y defaults varían por endpoint (ver cada uno).
 - **Cache-Control**: algunos endpoints envían `public, max-age=N` (ver "Cache" más abajo). Si tu cliente respeta HTTP cache (browsers, fetch default), los hits repetidos se sirven del cache local sin ir al server.
+- **Datos de personas, nunca en la URL**: ninguna ruta nueva lleva datos que identifican a una persona (documento, nombre, email, CUIT, número de socio) en el query string ni en el path: Apache escribe la línea del request, con su query string, en el log de acceso **antes** de que PHP responda, así que ni un `400` ni un `410` la sacan de ahí. Esos datos van en el body de un `POST` (ver `POST /jinetes` y `POST /domadores`, plan `docs/plan-e-dato-fuera-de-url.md`).
 
 ## Errores
 
@@ -56,7 +57,7 @@ Códigos usados:
 | `405` | Método HTTP no permitido en una ruta existente |
 | `409` | Cuenta duplicada (`code: cuenta_duplicada`; sólo `POST /auth/login`); el animal ya inscripto en el evento (`code: Duplicado`, `POST /inscripciones`) |
 | `422` | La inscripción no cumple una regla (`code: inscripcion_invalida`, con `errores`; sólo `POST /inscripciones`) |
-| `500` | Error interno (en `dev` el `message` incluye el detalle; en `prod` es genérico) |
+| `500` | Error interno (en `dev` el `message` incluye el detalle; en `prod` es genérico); también un fatal de PHP (memoria, tiempo de ejecución), que sale con el mismo envelope (#249; deploy: `src/App.php` antes que `bootstrap.php`) |
 | `503` | DB degradada (`/health/db`), o la autenticación no está configurada en el servidor (`/auth/*` y los endpoints protegidos); en `POST /inscripciones`, `base_no_disponible` o `mantenimiento` |
 
 ---
@@ -147,7 +148,7 @@ Los filtros de texto vacíos o `"0"` se **ignoran** (`?sba=0` lista todo). Un va
 
 Los animales **absorbidos** por una unificación del stud book no aparecen en el listado: aparece el superviviente.
 
-**Dados de baja** (`de_baja`): los animales con `CBAJ` seteado en el stud book se marcan con `de_baja: true`. Se **ocultan en el listado general** (sin filtros) pero se **incluyen cuando hay un filtro selectivo** (`nombre`, `sba`, `rp` o `numero_criador`) — o sea, aparecen si los buscás puntualmente. En `GET /animales/{id}` y en el raíz del pedigree el flag sale siempre (esos endpoints nunca ocultaron las bajas). Los extranjeros (`extr`) no tienen baja: siempre `de_baja: false`.
+**Dados de baja** (`de_baja`): los animales con `CBAJ` **o `FBAJ`** seteado en el stud book se marcan (#269: SRA no manda el código de baja, sólo la fecha) con `de_baja: true`. Se **ocultan en el listado general** (sin filtros) pero se **incluyen cuando hay un filtro selectivo** (`nombre`, `sba`, `rp` o `numero_criador`) — o sea, aparecen si los buscás puntualmente. En `GET /animales/{id}` y en el raíz del pedigree el flag sale siempre (esos endpoints nunca ocultaron las bajas). Los extranjeros (`extr`) no tienen baja: siempre `de_baja: false`.
 
 #### `GET /animales/{id}`
 
@@ -159,32 +160,6 @@ Detalle de un animal. El id es compuesto (`pdre:N`, `exis:N`, `extr:N`).
 - `404` `Animal no encontrado` si está bien formado y no existe (incluido `pdre:0`).
 - Un id **absorbido** por una unificación responde `200` con los datos **y el `id` del superviviente** (no hay redirect HTTP): el cliente tiene que leer `id` de la respuesta.
 - Los dados de baja se devuelven (`de_baja: true`); este endpoint nunca los ocultó.
-
-#### `GET /animales/{id}/meritos`
-
-Los méritos del animal en el **Premio Solanet** (`tblMeritosSolanet`), para la sección de méritos de su ficha. Público, sin `Authorization`. **Cache**: `Cache-Control: public, max-age=300`.
-
-**Response**
-
-```json
-{
-  "data": [
-    { "premio": { "id": 2, "nombre": "2025 - 2026" },
-      "evento": "EXPO MERCEDES 12/09/2025", "fecha": "2025-09-12",
-      "prueba": "Morfologia", "categoria": "BPas",
-      "logro": "Reservado Gran Campeón", "puntos": 20 }
-  ]
-}
-```
-
-- Orden: por fecha del evento, del más reciente al más viejo. **Incluye todos los premios**, no sólo el vigente.
-- Sólo los méritos que **suman** (`puntos > 0`): los de 0 ("Semifinalista" y compañía) no vienen.
-- `premio.nombre` viene crudo (`"2024 - 2025"`): el rótulo "Premio Emilio Solanet …" lo arma el cliente.
-- `fecha` es `YYYY-MM-DD`, o `null` si el evento no la tiene. `puntos` es número. Ojo: el nombre del evento **suele terminar con la fecha**, así que mostrar las dos cosas la repite.
-- Sin méritos: `data: []`. Animal inexistente: `404`. Id mal formado: `400`.
-- El vínculo con el animal es **la inscripción**, no el par SBA + RP: por eso no trae méritos de otro caballo (el match por SBA + RP se los pegaba a 41 animales ajenos). Un id absorbido por una unificación responde con los méritos del superviviente, igual que el detalle de Solanet.
-
-⚠️ **La API vieja (`/api`, el default de dev) no tiene esta ruta y devuelve `404`.** La ficha lo trata como "sin méritos" y no dibuja la sección.
 
 #### `GET /animales/{id}/pedigree`
 
@@ -236,6 +211,35 @@ Devuelve el animal raíz y su árbol de ancestros (4 generaciones: padre, abuelo
 - La primera consulta de un animal puede tardar unos segundos (resuelve los ancestros por SBA y los deja cacheados en el stud book); las siguientes son rápidas.
 
 ---
+
+#### `GET /animales/{id}/meritos`
+
+Los méritos del **Premio Emilio Solanet** que tuvo el animal, de **todos** los premios, para la sección «Méritos» de su ficha. Pública, sin `Authorization`. Sin par en `/api`: la vieja da `404` (la app lo trata como "sin sección"). **Cache**: `Cache-Control: public, max-age=300`.
+
+**Response**
+
+```json
+{
+  "data": [
+    {
+      "premio": { "id": 2, "nombre": "2025 - 2026" },
+      "evento": "Final Nacional Freno de Oro 2025",
+      "fecha": "2025-03-25",
+      "prueba": "Freno de Oro",
+      "categoria": "Hembras",
+      "logro": "Finalista",
+      "puntos": 19.0
+    }
+  ]
+}
+```
+
+- **Fuente**: `caballos_bd.tblMeritosSolanet`, vinculada al animal por su **inscripción** (`IdInscripcion` → `tblInscripcionAnimales.IdAnimal`/`Tabla`), que es el vínculo que usó el generador. No se busca por SBA + RP: así no se pierden méritos con el RP mal tipeado ni aparecen los de otro animal con la misma SBA.
+- Solo los méritos con **puntaje > 0**, el mismo universo que el ranking (los de 0 puntos no suman al premio). El top-4 por propietario del ranking **no** se aplica: es una regla del propietario, no del animal.
+- **Orden**: de más nuevo a más viejo (fecha del evento, después el premio y el mérito, descendentes).
+- `premio.nombre` va **crudo** ("2025 - 2026"); el "Premio Emilio Solanet …" lo arma la app. `fecha` es `YYYY-MM-DD` (o `null`); `puntos` es número; `categoria` y `logro`, crudos.
+- **`{"data": []}`** si el animal no tiene méritos (lo normal). `400` con un id mal formado, `404` si el animal no existe: los mismos mensajes que `GET /animales/{id}`.
+- **Unificados**: si se pide un animal **absorbido**, se responde con los méritos del superviviente (como `GET /animales/{id}`, que lo redirige).
 
 ### Noticias
 
@@ -365,26 +369,24 @@ Detalle de una noticia viva. **Cache**: `Cache-Control: public, max-age=300` (s�
 
 ### Videos
 
-Los videos y podcasts que muestra la home del sitio, del más nuevo al más viejo. **Público** (sin `Authorization`). El video del vivo **no** sale por acá: eso es `GET /vivos`.
+La sección "Videos y Podcast" de la home (`caballos_web.tblVideos`). Es una sola lista: un podcast es un ítem con un embed de Spotify. Plan: `docs/plan-videos-api.md`.
 
 #### `GET /videos`
 
-**Cache**: `Cache-Control: public, max-age=300` (5 min).
+Pública. Mismo conjunto y mismo orden que la home: activos (`IdEstado = 1`), **sin el vivo** (`Vivo = 0`; el vivo es `/vivos`), del más nuevo al más viejo (`IdVideo DESC`). No hay `/videos/{id}`.
 
 **Query params**
 
 | Param | Tipo | Default | Descripción |
 |---|---|---|---|
-| `limit` | int | `20` | Máximo `100`, igual que `/noticias`. |
-| `offset` | int | `0` | Paginación. |
-
-**Response**
+| `limit` | int | `20` | Se acota a `1..100`. Como en `/noticias`, un valor no numérico vale `0` y se acota a `1`. |
+| `offset` | int | `0` | ≥ 0 |
 
 ```json
 {
   "data": [
     {
-      "id": 275,
+      "id": 312,
       "titulo": "Definición 2° cuarto de Final de Rodeos La Cautiva 2026",
       "tipo": "video",
       "proveedor": "youtube",
@@ -398,13 +400,19 @@ Los videos y podcasts que muestra la home del sitio, del más nuevo al más viej
 }
 ```
 
-- **`tipo`**: `video` o `podcast`. **`proveedor`**: `youtube`, `spotify` o `facebook`.
-- **`youtube_id`** viene resuelto, listo para `react-native-youtube-iframe`. Es `null` si no es de YouTube **o si el link es a un canal** y no a un video.
-- **`miniatura`**: sólo la traen los de YouTube; en el resto es `null`.
-- **`url`** es el link para abrir afuera; **`embed_url`** sólo de sitios conocidos y con https, o `null`.
-- En **`/api`** (la vieja) esta ruta **no existe y da 404**: se trata como «sin sección», no como error.
+| Campo | Valor |
+|---|---|
+| `id` | `IdVideo` |
+| `titulo` | `Nombre` |
+| `tipo` | `podcast` si `proveedor` es `spotify`; si no, `video` |
+| `proveedor` | `youtube` \| `spotify` \| `facebook` \| `otro` |
+| `youtube_id` | id de 11 caracteres, o `null` (no es YouTube, o es un canal) |
+| `url` | link para abrir afuera, siempre `https://`, o `null` (no se pudo sacar ninguna URL válida) |
+| `embed_url` | `src` para un WebView, solo de YouTube, Spotify (`/embed/…`) o Facebook (`/plugins/video.php`), o `null` |
+| `miniatura` | solo YouTube (`hqdefault.jpg`), o `null` |
 
-Lo que hay hoy en producción (261 items) es casi todo YouTube: 259 videos de YouTube, 1 de Facebook y 1 podcast de Spotify. Tres items no tienen `youtube_id` —el de Facebook, el de Spotify y un link a un canal de YouTube— y son los mismos tres sin `miniatura`. O sea que las dos excepciones del contrato existen de verdad y hay que dibujarlas, aunque sean una de cada.
+- El campo `Url` de la tabla es HTML que pega el admin (el `<iframe>` de "Insertar"): **nunca se devuelve crudo**. Se toma el primer `src` (o la primera URL suelta), se exige `http`/`https` (se sube a `https`) y un host exacto de la lista. Un host desconocido sale como `otro`, con `url` y sin `embed_url`.
+- Ningún ítem se filtra: uno sin nada reproducible sale con los `null` (así `total` coincide con la home).
 
 ---
 
@@ -510,7 +518,7 @@ Detalle de un reglamento: el **HTML del cuerpo** + el **PDF** + la prueba. **Cac
 
 ### Eventos
 
-Eventos del sitio público (`caballos_web.tblEventos`), con categorías asociadas y, opcionalmente, su catálogo y resultados desde el sistema de inscripciones (`caballos_bd`). Sólo se exponen los eventos activos (`IdEstado = 1`). Los endpoints de eventos **no** envían `Cache-Control`.
+Eventos del sitio público (`caballos_web.tblEventos`), con categorías asociadas y, opcionalmente, su catálogo y resultados desde el sistema de inscripciones (`caballos_bd`). Sólo se exponen los eventos activos (`IdEstado = 1`). Los endpoints de eventos **no** envían `Cache-Control`, salvo `GET /eventos/categorias` (1 h).
 
 #### `GET /eventos`
 
@@ -582,9 +590,17 @@ Params mandados como array (`x[]=...`): `titulo`, `suspendido`, `fecha_desde`, `
 
 #### `GET /eventos/categorias`
 
-Catálogo de categorías para poblar el filtro por actividad del calendario, sin paginar. **Cache**: `Cache-Control: public, max-age=3600` (1 h). Público.
+Catálogo de actividades para el filtro de la app: las categorías con **al menos un evento que `GET /eventos` devolvería con esos mismos parámetros** (se resuelve por `tblEventosCategorias`, con el mismo `WHERE` que el listado). Público, sin `Authorization` (uno basura se ignora). Sin par en `/api`. **Cache**: `Cache-Control: public, max-age=3600` (1 h, por URL: con la fecha de hoy en la URL rota sola cada día).
 
-Devuelve **sólo las categorías que tienen al menos un evento**, con el mismo filtro que `GET /eventos`: acepta `fecha_desde`, `fecha_hasta` (`YYYY-MM-DD`) y `suspendido`, con la misma semántica. Conviene mandarle las mismas fechas que al listado, así no ofrece una actividad que en ese período no tiene nada: con `fecha_desde` = hoy salen 13 de las 15. Una fecha mal formada da `400`, igual que en el listado.
+**Query params** (los mismos de [`GET /eventos`](#get-eventos), con la misma semántica)
+
+| Param | Tipo | Descripción |
+|---|---|---|
+| `fecha_desde` | `YYYY-MM-DD` o `DD-MM-YYYY` | Solo las categorías con algún evento con `Fecha >= valor` **o** `FechaHasta >= valor`. |
+| `fecha_hasta` | `YYYY-MM-DD` o `DD-MM-YYYY` | Ídem con `Fecha <= valor` **o** `FechaHasta <= valor`. |
+| `suspendido` | bool | Como en `/eventos`. Con `suspendido=0` el catálogo coincide con un listado que oculta los suspendidos. |
+
+Una fecha con otro formato da el **mismo** `400` que `/eventos`. El resto de los parámetros de `/eventos` (`titulo`, `id_region`, `id_provincia`, `id_categorias`, `sort`, `limit`, `offset`) **se ignora**. Igual que en `/eventos`, `fecha_desde`, `fecha_hasta` o `suspendido` mandados como array (`x[]=...`) dan `500`.
 
 **Response**
 
@@ -592,30 +608,40 @@ Devuelve **sólo las categorías que tienen al menos un evento**, con el mismo f
 {
   "data": [
     { "id": 266, "nombre": "Aparte Campero" },
-    { "id": 271, "nombre": "Morfología" }
+    { "id": 270, "nombre": "Morfología" }
   ]
 }
 ```
 
-Orden: `Orden ASC`, después `Nombre ASC`, después `id` — como en `/noticias/categorias`. Hoy sale alfabético, porque en producción las categorías de eventos no tienen `Orden` cargado.
-
-⚠️ En **cdev la lista viene vacía**: la base de la web no tiene eventos cargados, y el catálogo se arma a partir de ellos. No es un error del endpoint. La app lo contempla — si el catálogo viene vacío o falla, el selector de actividad se arma con las categorías que traen los eventos listados.
+- Orden: `Orden ASC` (las que no tienen `Orden` van al final), después `Nombre ASC`, después `id` (el de `/noticias/categorias`).
+- `nombre` va **crudo**, igual que en el chip `categorias` de cada evento de `/eventos`: si se compara por nombre, es el mismo string.
+- No filtra por el estado de la categoría (`tblCategorias.IdEstado`): `/eventos` tampoco, así que una categoría que aparece acá siempre tiene eventos en el listado con los mismos parámetros.
+- Sin eventos que cumplan: `{"data": []}`.
 
 #### `GET /eventos/{id}`
 
-Detalle: el mismo item del listado, más `jurados` y `vivo_actual` al final (ver [Vivo actual en el detalle del evento](#vivo-actual-en-el-detalle-del-evento)).
-
-**`jurados`**: las autoridades del evento, de `tblEventosMorfologicosAutoridades`.
-
-```json
-"jurados": [ { "id": 54, "nombre": "Pérez, Juan", "rol": "jurado" } ]
-```
-
-`rol` hoy es siempre `"jurado"`. Las columnas de secretarios y de otras disciplinas (`SAVE`, `JAMO`, `SAMO`, `JAMA`, `SAMA`) son legado —sólo tienen datos de 2010 a 2012— y **no se exponen**; si alguna vez se cargan secretarios, van a venir en el mismo array con otro `rol`, sin cambiar la forma.
-
-Viene `[]` cuando el evento no tiene autoridades cargadas, que es el caso de la mayoría. **La clave falta** sólo si falla la base de inscripciones: para la app es lo mismo que vacío.
+Detalle: el mismo item del listado, más `vivo_actual` y `jurados` al final (ver [Vivo actual en el detalle del evento](#vivo-actual-en-el-detalle-del-evento) y [Jurados en el detalle del evento](#jurados-en-el-detalle-del-evento)). El listado `/eventos` **no** trae `jurados`.
 
 `{id}` se toma como entero con las reglas de las convenciones generales (`2057abc` ⇒ `2057`, `2057.9` ⇒ `2057`, `1e3` ⇒ `1`). Un id no numérico, `0` o negativo **no** da `400`: da `404` `"Evento no encontrado"`, igual que un evento inexistente o inactivo.
+
+#### Jurados en el detalle del evento
+
+`GET /eventos/{id}` incluye `jurados`: los jurados de las autoridades del evento, para la fila "Jurados" de la Info en la app.
+
+```json
+"jurados": [
+  { "id": 55, "nombre": "De Achaval, Hugo", "rol": "jurado" },
+  { "id": 41, "nombre": "Ballester, Felipe Jose", "rol": "jurado" }
+]
+```
+
+- **Fuente**: `caballos_bd.tblEventosMorfologicosAutoridades`, columnas `JAVE1..3` (el admin las rotula "Jurado 1/2/3"), solo autoridades **no eliminadas**, de **todos** los eventos de inscripción vinculados al evento web por `tblEventoEventoInscripcion`. Los nombres, de `tblJurados` (solo `Apellido` y `Nombre`).
+- **Orden**: por evento de inscripción ascendente y, dentro de cada uno, Jurado 1, 2, 3 (el orden del formulario). **Sin repetir**: si el mismo jurado está en dos puestos o en dos sub-eventos, sale una vez, en su primera aparición.
+- **`nombre`**: `"Apellido, Nombre"` con los blancos de los costados recortados y **crudo** (sin capitalizar: conviven "AMADEO LASTRA, Jose" y "Ballester, Felipe Jose"); si un lado está vacío, va solo el otro, sin coma.
+- **`[]`** si el evento no tiene eventos de inscripción vinculados, no tiene autoridades, o no tiene jurados cargados. No salen: los puestos vacíos, en `0` o con un id que no existe en `tblJurados`, ni los jurados sin apellido ni nombre (o solo con espacios, incluido el espacio duro).
+- Si un evento tuviera tantos eventos de inscripción vinculados que la lista interna llega al tope de `group_concat_max_len`, se descarta el último (que pudo quedar cortado): a lo sumo falta un jurado, nunca aparece uno de otro evento.
+- **El campo puede faltar**: si la base de inscripciones no responde, el detalle sale igual (200) **sin** `jurados` y se loguea `[apiv2/eventos] jurados: …`. Faltar no es lo mismo que `[]`: `[]` dice "no hay jurados", la ausencia dice "no se sabe".
+- **No se exponen** `SAVE1..3`, `JAMO1..3`, `SAMO1..3`, `JAMA1..3` ni `SAMA1..3` (secretarios y otras admisiones): solo tienen valores en eventos de 2010-2012 y ninguna pantalla pública los lee. `rol` existe para que sumar otro tipo de autoridad más adelante sea aditivo.
 
 #### `GET /eventos/{id}/catalogo`
 
@@ -798,8 +824,9 @@ Premios y puntajes cargados para el evento, agrupados por disciplina (morfologí
         "resultados": [ /* entries — Campeón / Reservado, categorías unificadas */ ]
       }
     ],
-    // NOTA: en eventos de categoría B/C/D el "campeonato" no viene por
-    // categoría sino por sexo, con el mismo shape que "gran_campeonato":
+    // NOTA: en eventos B Normal, C, D y promocional el "campeonato" no viene
+    // por categoría sino por sexo, con el mismo shape que "gran_campeonato"
+    // (por categoría unificada sólo en A y B Pasaporte):
     //   "campeonato": [ { "sexo": "M", "resultados": [...] }, { "sexo": "H", ... } ]
     "categorias": [
       {
@@ -861,7 +888,7 @@ Cada **entry** (dentro de `subcategorias[].premios`, `gran_campeonato[].resultad
     "tipo_id": 1,
     "tipo_nombre": "Gran Campeonato"
   },
-  "puntaje": 87.5,
+  "puntaje": 23,
   "animal": {
     "id": "pdre:12345",
     "box": "A-15",
@@ -885,7 +912,7 @@ Cada **entry** (dentro de `subcategorias[].premios`, `gran_campeonato[].resultad
 }
 ```
 
-**`puntaje`** (morfología) es el **puntaje de mérito** — el de la tabla de méritos que alimenta los rankings, no el de la escala del evento. Lo cambió el backend el 19/11/2026 (su PR #294), en las dos APIs a la vez, así que el mismo premio puede mostrar hoy un número distinto al de antes: el Gran Campeón de Nacional A pasó de 28 a 23, y en Otoño el macho vale 23 y la hembra 28. Los eventos de categoría A sin clasificar usan la escala de Nacional A; clase C y tipo y aptitud no cambiaron. La app no hace cuentas con él: lo imprime tal cual y lo usa sólo como desempate a igual premio, que no cruza sexos porque `gran_campeonato` viene agrupado por sexo.
+**`puntaje`** en morfología es el **puntaje de mérito** (`tblPuntajesMeritoMorfologia`, la escala del ranking Solanet), no el de la escala del evento (`tblPuntajesMorfologicos`, que es lo que daban las dos APIs antes del PR #294: el Gran Campeón de una nacional Cab. A daba `28` y ahora da `23`; `/api` da lo mismo desde ese PR). La categoría de mérito se clasifica como en el ranking: `PA`, `OAM` (machos), `OAH` (hembras) y `CabA` según `tblPremiosSolanetEventos`; `BPas`, `B` y `C` según la autoridad morfológica del evento (`Categoria` + `TipoMorfologia`); y una exposición de categoría **A que no está clasificada** en `tblPremiosSolanetEventos` se toma como `CabA` (Nacional A). Si el premio no tiene fila de mérito (3ª y 4ª mención) o el animal no cae en ninguna categoría, `puntaje` viene `null`. El **criterio de orden** de las entries no cambia: sigue el de la escala del evento (entre empatadas el orden y la subcategoría pueden variar: ver el Contrato de orden de arriba). En **tipo y aptitud**, `puntaje` sigue siendo el puntaje del jurado. Detalle y medición: `docs/plan-puntaje-merito-api.md`.
 
 Dentro de `subcategorias[].premios` puede haber entries con **`premio` y `puntaje` en `null`**: son animales que asistieron y no fueron rechazados pero no tienen premio de categoría cargado (ej. su resultado se cargó sólo a nivel campeonato). Se incluyen igual en la subcategoría (ordenados al final, después de los premiados) y el `animal` viene completo.
 
@@ -898,17 +925,19 @@ Mapeo de `premio.tipo_id`:
 | `tipo_id` | `tipo_nombre` | Va a (morfología) | Va a (tipo y aptitud) |
 |---|---|---|---|
 | 1 | Gran Campeonato | `gran_campeonato` (por sexo) | — |
-| 2 | Campeonato | `campeonato` (cat. A: categorías unificadas / cat. B,C,D: por sexo) | `campeonato` (por sexo) |
+| 2 | Campeonato | `campeonato` (cat. A y B Pasaporte: categorías unificadas / B Normal, C, D y promocional: por sexo) | `campeonato` (por sexo) |
 | 3 | Premios | `categorias[].subcategorias[].premios` | `categorias[].subcategorias[].premios` |
 | 4 | Menciones | `categorias[].subcategorias[].premios` | `categorias[].subcategorias[].premios` |
 | 5 | Sin Premio | `categorias[].subcategorias[].premios` | `categorias[].subcategorias[].premios` |
 
 **Subcategorías**: no se guardan, se calculan. Por cada categoría se toman **todos** los animales que asistieron y no fueron rechazados — tengan premio de categoría (tipos 3/4/5) o no (esos salen con `premio: null`) — se ordenan por **box ascendente** y se parten en subcategorías lo más **parejas** posible, con un máximo de 6 por subcategoría. La cantidad de subcategorías es `ceil(n/6)` y los animales se reparten equilibradamente; si no divide exacto, las primeras subcategorías tienen un animal más. Ej: 8 → `[4,4]`; 9 → `[5,4]`; 13 → `[5,4,4]`; 12 → `[6,6]`; 23 → `[6,6,6,5]`. Los animales sin box quedan al final. A **igual box** (o sin box), el reparto sigue el orden en que llegan de la base (en `/api`, PHP 5.6, ese empate no tenía un orden garantizado). **La membresía de cada subcategoría se define por box, pero adentro los `premios` vienen ordenados por premio**: primero por tipo (Premios < Menciones < Sin Premio, y los sin premio al final), después por jerarquía dentro del tipo (1° < 2° < 3° < … vía `IdPremio`), puntaje, y a igual logro el **número de box ascendente** como desempate final. Si un animal tiene el mismo resultado cargado más de una vez (fila duplicada) o varios premios en la misma categoría, sólo se devuelve uno (el de mayor jerarquía: menor `tipo_id` gana).
 
-**Campeonato de morfología** (`tipo_id` = 2): el shape depende de la **categoría del evento** (`tblEventosMorfologicosAutoridades.Categoria`, expuesta por fila como `EventoCategoria`):
+**Campeonato de morfología** (`tipo_id` = 2): el shape depende de la **autoridad morfológica del evento** (`tblEventosMorfologicosAutoridades`: `Categoria` y `TipoMorfologia`, expuestas por fila como `EventoCategoria` y `EventoTipoMorfologia`):
 
-- **Categoría `A`** (Nacional): las categorías que sólo difieren en la modalidad (Montado/Cabestro) compiten **unificadas**. Se agrupan por (`Desde`, `Hasta`, `Sexo`, `RestaDesde`, `RestaHasta`) y se exponen como `{ categoria, resultados }`, donde `categoria` es el nombre unificado (sin el número ni la modalidad, ej. `"Categ. 4 - Padrillo - 3 años Montado"` + `"Categ. 5 - Padrillo - 3 años Cabestro"` → `"Categ. Padrillo - 3 años"`).
-- **Categorías `B`, `C`, `D`** (incluye promocional): el campeonato se muestra **como el gran campeonato**, agrupado por sexo → `{ sexo, resultados }`.
+- **Categoría `A`** (Nacional) y **B Pasaporte** (`Categoria = 'B'` y `TipoMorfologia = 'P'`): las categorías que sólo difieren en la modalidad (Montado/Cabestro) compiten **unificadas**. Se agrupan por (`Desde`, `Hasta`, `Sexo`, `RestaDesde`, `RestaHasta`) y se exponen como `{ categoria, resultados }`, donde `categoria` es el nombre unificado (sin el número ni la modalidad, ej. `"Categ. 4 - Padrillo - 3 años Montado"` + `"Categ. 5 - Padrillo - 3 años Cabestro"` → `"Categ. Padrillo - 3 años"`).
+- **B Normal, `C`, `D` y promocional** (`Categoria = 'P'`; ojo, la `P` de `TipoMorfologia` es Pasaporte, no promocional): el campeonato se muestra **como el gran campeonato**, agrupado por sexo → `{ sexo, resultados }`.
+
+- **Prepotrillos y prepotrancas, en todas las autoridades** (A, B Pasaporte, B Normal, `C`, `D` y promocional): salen de su sexo o de su categoría unificada y van **al final** del array, en a lo sumo dos grupos con el mismo shape que los de sexo: `{ sexo: "Prepotrillo", resultados }` y después `{ sexo: "Prepotranca", resultados }`, cada uno solo si tiene resultados. Menor y mayor van **juntos**: primero los del menor y después los del mayor (por el `Desde` de la categoría: la ventana de nacimiento del menor empieza después), y dentro de cada una por premio, puntaje descendente y box ascendente. Cada entry trae su `categoria_morfologica`. Un prepotro es la categoría del catálogo con **`RestaDesde = 2`** (no se mira el nombre ni el id); con `Sexo` 1 va a `Prepotrillo` y con 2 a `Prepotranca`.
 
 El `gran_campeonato` queda siempre agrupado por sexo (premio cross-categorías), en cualquier categoría.
 
@@ -935,6 +964,7 @@ La key `rodeos.pruebas[]` agrupa por prueba + categoría. Cada prueba expone su 
       "yuntas": [
         {
           "puesto":      { "general": 1, "handicap": 1, "c": 2 },
+          "puesto_dia1": { "general": 1, "handicap": 1, "c": 2 },
           "puesto_dia2": { "general": 1, "handicap": 1, "c": 2 },
           "totales": {
             "dia1": 88.5, "dia2": 86,
@@ -988,12 +1018,13 @@ La key `rodeos.pruebas[]` agrupa por prueba + categoría. Cada prueba expone su 
 - **Vacas**: array de 12 `(int|null)` por día (`dia1` = Vaca1..Vaca12, `dia2` = Vaca13..Vaca24). `null` significa "vaca todavía no procesada"; `0` es una vaca corrida con cero puntos. Los desempates van en `extras` (`vaca25` = primer desempate, `vaca26` y `vaca27` = adicionales) y también pueden ser `null`.
 - **Totales** (`totales.dia1`, `dia2`, `total_handicap_*`, `total_c_*`): `(float|null)`. Pueden traer decimales porque la morfología (paso 0.25) suma al total. Los puestos, handicaps (`h*`) y desempates son enteros; `morfologia_1` / `morfologia_2` son float.
 - **`ultima_dia1` / `ultima_dia2`**: número de la última vaca **del día** (1..12) con dato no-null. Por ej. `ultima_dia2 = 4` significa que el día 2 se procesaron hasta la Vaca16 (la 4ta del día). `null` si todavía no se cargó ninguna en ese día. No incluye los desempates (vaca25/26/27).
+- **Puestos** (`puesto`, `puesto_dia1`, `puesto_dia2`): la base guarda el puesto de **cada día por separado** (`puesto_dia1` = `Puesto`/`PuestoHandicap`/`PuestoC`, `puesto_dia2` = los `*2`); no guarda el acumulado. Fuera de `Clasificatoria` y `CopaEspecial`, **`puesto.general` es el puesto final** por la suma de los dos días (`totales.dia1 + totales.dia2`, sin handicap, como la clasificación de logros), con desempate por `desempate_dia2` y después `desempate_dia1`; las yuntas iguales en los tres comparten puesto (1, 1, 2). Con el día 2 sin cargar la suma es `dia1` y coincide con el puesto guardado, salvo que ese puesto esté desordenado contra `Total` (lo guarda el admin). Si la base no tiene puesto del día 1 (`puesto_dia1.general` en `null`: el admin no calculó puestos), `puesto.general` también sale `null`, como antes. `puesto.handicap` y `puesto.c` siguen siendo los del día 1. En `Clasificatoria` y `CopaEspecial`, `puesto` es igual a `puesto_dia1`.
 - **CopaEspecial**: solo un día, sin handicap ni Total C. En esas yuntas, los campos `dia2`, `total_handicap_*`, `total_c_*`, `desempate_dia2`, `vacas.dia2`, `vacas.extras.vaca26`, `vacas.extras.vaca27`, `puesto_dia2`, `puesto.handicap` / `puesto.c` y los `handicaps.h*` salen en `null`. `handicaps` **siempre viene como objeto** (nunca `null`): en CopaEspecial los `h*` van en `null` pero `morfologia_1` / `morfologia_2` traen valor, porque la morfología sí se puntúa. El cliente discrimina por `clasificacion === "CopaEspecial"`.
 - **Morfología sin vacas**: si de una yunta solo se cargó la planilla de morfología (ninguna vaca todavía), `totales.dia1` es igual al puntaje de morfología (`morfologia_1 + morfologia_2`) y `vacas.dia1` viene todo en `null`. El día 2 solo suma la morfología si tiene alguna vaca cargada.
 - **Equipo** vs **Equipo2**: `equipo` es el equipo del jinete principal (`IdJinete`), `equipo2` el del jinete secundario (`IdJinete2`). Cualquiera puede ser `null` si la inscripción no tiene equipo cargado.
 - **Orden** de las yuntas dentro de la categoría:
   - Si `clasificacion === "Clasificatoria"`: por **número de yunta** (orden de salida, `iapf.Posicion`) ascendente — **no** por puntaje. Las yuntas sin número van al final.
-  - En el resto (`Final`, `SemiFinal`, `CopaEspecial`, …): por `puesto.general` ASC (los `null` al final), desempate por total descendente (`dia1 + dia2`). Para CopaEspecial, sin puesto, sale por `dia1` descendente.
+  - En el resto (`Final`, `SemiFinal`, `CopaEspecial`, …): por `puesto.general` ASC (los `null` al final), ante empate por `puesto_dia1.general` y después por total descendente (`dia1 + dia2`). Para CopaEspecial, sin puesto, sale por `dia1` descendente.
   - (Este orden aplica solo al listado de resultados del evento; el endpoint de detalle por equipo no ordena.)
 - Solo se incluyen pruebas con resultados cargados (`iapf.IdEventosFuncionalesPrueba = 2`). Pruebas dadas de alta sin yuntas no aparecen.
 
@@ -1194,7 +1225,7 @@ sumando bloque a bloque, y `total` es el promedio final (÷7):
 **`rodeos`** — devuelve la yunta donde participa el equipo, con el desagregado
 **vaca por vaca** por día, handicaps, morfología y totales. El `detalle` es el
 mismo objeto `yunta` del shape de `rodeos` del endpoint de resultados (`vacas`,
-`handicaps`, `totales`, `puesto`, `animales`, `equipo`/`equipo2`):
+`handicaps`, `totales`, `puesto`, `puesto_dia1`, `animales`, `equipo`/`equipo2`), con el mismo `puesto.general` que la lista:
 
 ```json
 {
@@ -1205,6 +1236,7 @@ mismo objeto `yunta` del shape de `rodeos` del endpoint de resultados (`vacas`,
   "detalle": {
     "totales":   { "dia1": 50.5, "dia2": null, "total_handicap_1": null, "...": "..." },
     "puesto":    { "general": 8, "handicap": null, "c": null },
+    "puesto_dia1": { "general": 8, "handicap": null, "c": null },
     "handicaps": { "morfologia_1": 6, "morfologia_2": 8.5, "...": "..." },
     "vacas":     { "dia1": [0, 0, 15, 10, 3, 8, 0, 0, null, null, null, null], "dia2": null, "extras": { "...": "..." } },
     "animales":  [ /* ... */ ],
@@ -1402,7 +1434,9 @@ mysql -uUSER -p caballos_web < docker/db/migrations/2026-06-02_evento_vivos.sql
 
 ### Notificaciones
 
-Notificaciones que alimentan la **campanita** de la app: un log centralizado de los avisos que se quieren mostrar al usuario (y que eventualmente se envían por push). Hoy son **broadcast** (todas las notifs van a todos los dispositivos); cuando se sume login a la app, la misma tabla soporta notifs per-user vía el campo `IdUsuario`.
+Notificaciones que alimentan la **campanita** de la app: un log centralizado de los avisos que se quieren mostrar al usuario (y que eventualmente se envían por push). Hay **broadcast** (`IdUsuario` NULL: van a todos los dispositivos) y **personales** (`IdUsuario` = una cuenta; plan A, `docs/plan-a-push-por-cuenta.md`). Las dos lecturas aceptan un **Bearer opcional**: sin header responden sólo las broadcast, como siempre; con el access de la app responden las broadcast **más** las personales de esa cuenta. Un header que no sirve (vencido, mal firmado, `Basic`) da `401` con `WWW-Authenticate: Bearer error="invalid_token"`, nunca se degrada a anónimo: la app lo resuelve con `apiGetAuth` (refresca y reintenta).
+
+Para quien **escriba** notificaciones personales: `tblNotificaciones.IdUsuario` es el `IdUsuario` de `caballos_bd.tblUsuarios` (el `sub` del JWT), no el de `caballos_web.tblUsuarios`. El cron (`bin/enviar_push.php`) manda una personal **sólo** a los tokens activos atados a esa cuenta (`tblPushTokens.IdUsuario`, ver `POST /push/register`); una sin tokens queda `enviado` con `Sin destinatarios activos` y aparece igual en la campanita del dueño. El `/api` viejo nunca toma una personal (su cron filtra `IdUsuario IS NULL`).
 
 **Modelo cliente (recomendado)**
 
@@ -1413,7 +1447,7 @@ Notificaciones que alimentan la **campanita** de la app: un log centralizado de 
 
 #### `GET /notificaciones`
 
-Listado paginado, orden por **momento de envío** descendente (`FechaEnvio DESC, IdNotificacion DESC`). **Cache**: `Cache-Control: public, max-age=30` (corto para no atrasar el badge).
+Listado paginado, orden por **momento de envío** descendente (`FechaEnvio DESC, IdNotificacion DESC`). **Bearer opcional**: sin header, las broadcast; con sesión, las broadcast más las personales de la cuenta del token, y `meta.total` cuenta lo mismo que la lista. **Cache**: sin sesión `Cache-Control: public, max-age=30` (corto para no atrasar el badge); con sesión `Cache-Control: private, max-age=30` + `Vary: Authorization` (la respuesta es de una cuenta: un proxy no puede servírsela a otro).
 
 **Solo se devuelven notificaciones efectivamente enviadas** (`EstadoEnvio = enviado`). Las que están programadas para el futuro o todavía pendientes de envío **no aparecen** hasta que el push sale; las anuladas y las que fallaron tampoco. En consecuencia, el campo `fecha` de cada notif es el **instante del envío real** (no el de creación ni el de programación), y tanto el orden como el filtro `since` se basan en ese instante.
 
@@ -1469,10 +1503,10 @@ Para los otros tipos (`"evento"`, `"noticia"`), `target.id` es el id directo del
 
 #### `GET /notificaciones/{id}`
 
-Detalle de una notificación: el mismo item del listado (con la misma resolución de `target` para vivos). **Cache**: `Cache-Control: public, max-age=300` (sólo en el `200`).
+Detalle de una notificación: el mismo item del listado (con la misma resolución de `target` para vivos). **Bearer opcional**, con la misma regla que el listado. **Cache**: `Cache-Control: public, max-age=300` sin sesión, `private, max-age=300` + `Vary: Authorization` con sesión (sólo en el `200`).
 
 - `400` `"ID inválido"` si el id no es un entero positivo.
-- `404` `"Notificación no encontrada"` si no existe, está eliminada (`IdEstado = 0`) o todavía no se envió.
+- `404` `"Notificación no encontrada"` si no existe, está eliminada (`IdEstado = 0`), todavía no se envió, **o es personal de otra cuenta** (o personal y no hay sesión): el mismo `404`, byte a byte, que un id inexistente, así no se filtra que el id existe.
 
 #### ABM (admin)
 
@@ -1496,11 +1530,18 @@ Detalle del log de envíos (estado por notif, resultado por token, receipts de e
 
 ### Push notifications
 
-Endpoint para que la app mobile registre su push token. Único endpoint de escritura por ahora.
+Endpoints para que la app mobile registre su push token y lo dé de baja cuando el permiso se revoca.
 
 #### `POST /push/register`
 
 Registra (o re-registra) un push token. Idempotente: re-enviar el mismo `token` actualiza `plataforma`/`device_id` sin crear duplicado, gracias a un `UNIQUE INDEX` en la columna `Token`.
+
+**Bearer opcional** (plan A, `docs/plan-a-push-por-cuenta.md` §B.2). El `IdUsuario` del token sale **sólo** del `Authorization: Bearer <access>` validado, nunca del body (un `usuario_id` en el body se ignora):
+- **sin header**: anónimo, `IdUsuario` queda NULL. Re-registrar **sin** Bearer un token que estaba atado lo **desata** (es lo que hace la app al cerrar sesión).
+- **con un header que no sirve** (vencido, mal firmado, `Basic`, `Bearer` vacío): `401` con `WWW-Authenticate: Bearer error="invalid_token"` y **no se escribe nada**; la app lo resuelve con `apiPostAuth` (refresca y reintenta). Nunca se degrada a anónimo: desataría el token del socio por un access vencido.
+- **con sesión**: el token queda atado a esa cuenta, y los **demás** tokens del mismo `device_id` se **desatan** (`IdUsuario = NULL`; un aparato acumula tokens vivos entre reinstalaciones y puede cambiar de mano). Sólo desata, nunca ata: el `device_id` lo elige el cliente.
+
+La respuesta es la misma con y sin sesión: no devuelve el `IdUsuario` ni si había otros tokens.
 
 **Request body** (`application/json` o `application/x-www-form-urlencoded`)
 
@@ -1552,7 +1593,37 @@ curl -X POST -d 'token=xyz&plataforma=android' \
 
 **Migración requerida**
 
-La tabla `tblPushTokens` (DB `caballos_bd`) se crea con `docker/db/migrations/2026-06-05_push_tokens.sql`. Aplicar a mano en producción antes de desplegar.
+La tabla `tblPushTokens` (DB `caballos_bd`) se crea con `docker/db/migrations/2026-06-05_push_tokens.sql`. Aplicar a mano en producción antes de desplegar. La columna `IdUsuario` (plan A) la agrega `docker/db/migrations/2026-11-10_push_por_cuenta.sql`, **antes** del código de A (runbook `docs/api-php8/runbook-a-push-por-cuenta.md`).
+
+#### `POST /push/baja`
+
+El permiso de notificaciones se **revocó** en el aparato: da de baja **todos** los tokens activos de ese `device_id` (`Activo = 0`, `FechaBaja = NOW()`, `MotivoBaja = 'permiso_revocado'`). Los que ya estaban de baja por otro motivo (`DeviceNotRegistered`) conservan su fecha y su motivo. **Pública** (el permiso se revoca con la sesión cerrada; un header `Authorization` se ignora) e **idempotente**: llamarla de más no hace daño. Al volver a conceder el permiso, el `register` de siempre reactiva el token (#83).
+
+**Request body** (`application/json` o `application/x-www-form-urlencoded`)
+
+| Campo | Tipo | Requerido | Descripción |
+|---|---|---|---|
+| `device_id` | string (1–256 bytes) | sí | El **mismo** `device_id` que va en `register` (`getIosIdForVendorAsync` / `getAndroidId`). Se le hace `trim`. |
+
+**Response 200**, siempre, haya dado de baja 0 o N tokens (devolver N la convertiría en un oráculo de qué `device_id` existen):
+
+```json
+{ "ok": true }
+```
+
+**Errores** (`400` con el envelope; a diferencia de `register`, un valor que no es string da `400`, no `500`):
+
+- `"Body inválido (esperado JSON object)"`: con `Content-Type: application/json`, el body no es un objeto ni un array JSON.
+- `"Falta el campo 'device_id'"`: falta, es `null`, no es un string (un array o un número), o queda vacío después del `trim`.
+- `"El campo 'device_id' excede 256 caracteres"`: en bytes.
+- `405` — método ≠ POST (`GET /push/baja` da `405`; es lo que prueba que la ruta existe sin ejecutarla). `OPTIONS` da `204` (preflight CORS).
+
+Cuándo la llama la app: al arrancar y en cada `AppState` «active», si el permiso **no** está concedido. Quien conozca el `device_id` de otro puede apagarle los push hasta su próximo arranque en frío con el permiso concedido (R-5 del plan): es autocurable y el identificador no es adivinable. No escribe `tblApiIntentos` ni `tblApiUso`, y un `device_id` nunca va a `POST /uso` (sigue dando `400`).
+
+```bash
+# contra la API local (nunca a mano contra prod: escribe tokens)
+curl -X POST -H 'Content-Type: application/json' -d '{"device_id":"iphone-juan"}' http://localhost:8081/push/baja
+```
 
 ---
 
@@ -1940,7 +2011,18 @@ formulario (U-59-6, issue aparte), la app **no expone** este alta.
 | `cabania`, `provincia`, `localidad`, `renspa` | texto UTF-8 | se guardan en latin1 (Windows-1252): un carácter que no existe ahí (un emoji) o más de 255 bytes ⇒ `400`. `cabania` se guarda tal cual (con sus espacios); los otros tres, recortados. `renspa` vacío si el evento no lo pide |
 | `otonio`, `ficcc` | `0` / `1` | las casillas de la web |
 | `morfologia`, `tipo_aptitud` | `null` o `{jinete}` | participa en morfología / en tipo y aptitud; `jinete` puede ser `null` (el validador decide) |
-| `pruebas` | lista (puede faltar o ir vacía) | cada una: `prueba`, `categoria` (enteros), y opcionales `jinete`, `domador`, `equipo` (enteros o `null`), `yunta` y `yunta2` (`{tabla, id, sexo}`, `sexo` ∈ `1`/`2`, o `null`). **`tabla` y `sexo` tienen que ser coherentes** (#126): `IdExis` ⇔ `2`, `IdPdre` ⇔ `1`, `IdExtr` admite los dos; un par incoherente ⇒ `400` con campo `pruebas[i].yunta.sexo` (también en `yunta2` y en el equipo). Es la tabla del compañero la que se guarda (`YuntaTabla`), y viaja al núcleo en el sexo o en la `'e'` de `IdExtr`, como en la web. **La misma `prueba` dos veces ⇒ `400`**; dos pruebas con `yunta` (o con `yunta2`) en la misma `categoria` ⇒ `400` |
+| `pruebas` | lista (puede faltar o ir vacía) | cada una: `prueba`, `categoria` (enteros), y opcionales `jinete`, `domador`, `equipo` (enteros o `null`), `yunta` y `yunta2` (`{tabla, id, sexo}`, `sexo` ∈ `1`/`2`, o `null`). **`tabla` y `sexo` tienen que ser coherentes** (#126): `IdExis` ⇔ `2`, `IdPdre` ⇔ `1`, `IdExtr` admite los dos; un par incoherente ⇒ `400` con campo `pruebas[i].yunta.sexo` (también en `yunta2` y en el equipo). Es la tabla del compañero la que se guarda (`YuntaTabla`), y viaja al núcleo en el sexo o en la `'e'` de `IdExtr`, como en la web. **La misma (`prueba`, `categoria`) dos veces ⇒ `400`**. Varias categorías de la misma prueba se aceptan donde la web las ofrece (ver abajo); dos pruebas con `yunta` (o con `yunta2`) en la misma `categoria` ⇒ `400` |
+
+**Varias categorías de la misma prueba**: como en la web (`paso5`), una prueba admite **una** categoría «común» más cualquier
+cantidad de categorías con radio propio: todas las de F.Z.B. (prueba `1`), la categoría `22`, la `40`, y todas las de la prueba
+`2` en el evento `2130`. Dos comunes de la misma prueba ⇒ `422` `PruebaCategoriaUnica` (con `prueba` y `categoria` de la
+segunda). La app lo lee de `propia` en `GET /inscripciones/eventos/{id}/opciones`. Cada categoría es una fila y suma su precio: F.Z.B. A + B con dos jinetes da dos `pruebas` y el `precio` sumado.
+
+```json
+{"pruebas": [{"prueba": 1, "categoria": 6, "jinete": 1201}, {"prueba": 1, "categoria": 7, "jinete": 1202}]}
+→ 201 {"inscripcion": {"precio": 300, "pruebas": [{"prueba": 1, "categoria": 6, "lista_espera": false, "precio": 100},
+                                                 {"prueba": 1, "categoria": 7, "lista_espera": false, "precio": 200}], …}}
+```
 
 Los enteros van como número JSON o como string de dígitos (`"12"`); un float, `"1e3"`, `" 1"`, un booleano o un negativo dan
 `400`. `null` vale sólo donde la tabla lo dice. Las claves que no figuran se ignoran, **salvo `condicion`**, que da `400`: la
@@ -1977,9 +2059,9 @@ demás el alta queda Titular por default. La API hace lo mismo.
 | `403` | `usuario_solo_web` | los usuarios 1278 y 1610 (cuentas operativas) inscriben sólo por la web |
 | `403` | `usuario_no_habilitado` | el usuario ya no pasa el predicado del login (`Estado` y `Habilitado`): el access vale 60 min sin tocar la base, y acá se re-chequea antes de escribir |
 | `409` | `Duplicado` | el animal ya está inscripto en ese evento, también con una inscripción **rechazada** (Estado 3): el rechazo es definitivo para ese evento (#189) |
-| `422` | `inscripcion_invalida` | una regla no se cumple. `errores: [{codigo, campo, prueba, categoria}]`, sin texto (la app traduce el `codigo`). Los códigos: los del validador de la web (`VentanaCerrada`, `EventoInvalido`, `ParticipacionVacia`, `JineteFaltante`, `JineteMorfologia`, `JineteImpago`, `CupoLleno`, `YuntaIncompleta`, `YuntaInvalida`, `YuntaOcupada`, `EquipoFaltante`, `EquipoOcupado`, `AnimalEnOtroEquipo`, `PruebaNoHabilitada`, `MorfologiaNoHabilitada`, `OtonioRegla`, `Pertenencia`) y los de lo que la web decide por la UI (`AnimalInexistente`, `TablaSexo`, `SexoCastrado`, `ExpositorInexistente`, `CabaniaFaltante`, `UbicacionFaltante`, `RenspaFaltante`, `RenspaInvalido`, `CategoriaSinCalcular`, `JineteNoDisponible`, `EquipoInexistente`, `PruebaNoOfrecida`). Desde el 2026-11-16 (backend #275, a partir de la corrida de QA de `docs/qa-alta-web-vs-app.md`) se suma **`AnimalFueraDeEquipo`**: el animal, o un compañero de `yunta`/`yunta2`, no integra el equipo elegido (`campo: null`, con `prueba`/`categoria`). Por la pantalla no se llega — las dos ofrecen sólo los equipos que incluyen al animal. En el mismo cambio, **`YuntaOcupada` pasó a cubrir sus dos casos**: el compañero ya elegido por otra inscripción en esa categoría, y el candidato ya inscripto en esa prueba y categoría con otro compañero. `campo` nombra el campo del payload cuando la regla es de uno; `prueba`/`categoria`, cuando es de una prueba |
+| `422` | `inscripcion_invalida` | una regla no se cumple. `errores: [{codigo, campo, prueba, categoria}]`, sin texto (la app traduce el `codigo`). Los códigos: los del validador de la web (`VentanaCerrada`, `EventoInvalido`, `ParticipacionVacia`, `JineteFaltante`, `JineteMorfologia`, `JineteImpago`, `CupoLleno`, `YuntaIncompleta`, `YuntaInvalida`, `YuntaOcupada`, `EquipoFaltante`, `EquipoOcupado`, `AnimalEnOtroEquipo`, `AnimalFueraDeEquipo`, `PruebaNoHabilitada`, `MorfologiaNoHabilitada`, `OtonioRegla`, `Pertenencia`; `AnimalFueraDeEquipo` (#273): el animal, o un compañero del payload (`yunta`/`yunta2`), no integra el equipo elegido; `YuntaOcupada` cubre dos casos: el compañero ya fue elegido por otra inscripción en esa categoría, **o ya está inscripto él mismo en esa categoría con otro compañero** (#273, el mismo predicado que `permitido` de A6)) y los de lo que la web decide por la UI (`AnimalInexistente`, `TablaSexo`, `SexoCastrado`, `ExpositorInexistente`, `CabaniaFaltante`, `UbicacionFaltante`, `RenspaFaltante`, `RenspaInvalido`, `CategoriaSinCalcular`, `JineteNoDisponible` (también lo emite el validador: la baja del jinete en carrera, #279), `EquipoInexistente` (también el validador: el equipo borrado después de elegirlo, #280), `PruebaNoOfrecida`, `PruebaCategoriaUnica`: se anticipa con `opciones.pruebas[].categorias[].propia`). `campo` nombra el campo del payload cuando la regla es de uno; `prueba`/`categoria`, cuando es de una prueba |
 | `503` | `mantenimiento` | la inscripción de la web está cerrada por mantenimiento (`Config::Mantenimiento_Inscripciones` del sitio: un solo interruptor para los dos lados) |
-| `503` | `base_no_disponible` | la base no responde o una escritura falló: no se inscribió nada (la transacción se deshizo). Salvedad heredada de la web: si la falla (de escritura o de lectura) ocurrió **después** de la línea del log, puede quedar **1 línea huérfana** en `tblInscripcionesLogs` (es MyISAM, fuera de la transacción) sin inscripción, y el `AUTO_INCREMENT` de `tblInscripcionAnimales` avanza igual aunque la fila se deshizo |
+| `503` | `base_no_disponible` | la base no responde, una escritura falló, o no se pudo tomar el lock del evento (`GET_LOCK('caballos_alta_<IdEvento>', 5)`: el alta entera, chequeo de duplicado y de cupo incluidos, corre serializada por evento con la web, alta y modificación (#241, #244)): no se inscribió nada (la transacción se deshizo). Salvedad heredada de la web: si la falla (de escritura o de lectura) ocurrió **después** de la línea del log, puede quedar **1 línea huérfana** en `tblInscripcionesLogs` (es MyISAM, fuera de la transacción) sin inscripción, y el `AUTO_INCREMENT` de `tblInscripcionAnimales` avanza igual aunque la fila se deshizo |
 
 Un `422` o un `409` **no escribe nada** (`Pertenencia` incluido: un animal que no es del socio no se inscribe). Con `201` quedan
 la inscripción, sus pruebas y una línea en el log de inscripciones, como en la web; el mail del alta llega con la pieza T3 de #59.
@@ -2052,7 +2134,7 @@ diferencia del listado, el detalle **no** filtra el `estado`: una inscripción r
     "animal": {"...": "como en el listado"}, "estado": 1, "...": "los campos del listado",
     "pruebas": [
       {"prueba": {"id": 2, "nombre": "Paleteada"}, "categoria": {"id": 7, "nombre": "Mayor"}, "lista_espera": false,
-       "jinete": "PÉREZ JUAN", "yunta": {"id": "exis:9059011", "nombre": "LA TROPILLA"}}
+       "jinete": "PÉREZ JUAN", "domador": "GÓMEZ ANA", "yunta": {"id": "exis:9059011", "nombre": "LA TROPILLA"}}
     ],
     "unidades_relacionadas": [
       {"inscripcion": 185950, "animal": {"id": "exis:9059011", "nombre": "LA TROPILLA", "sba": "123999"}, "expositor": "Ana Gómez",
@@ -2063,6 +2145,7 @@ diferencia del listado, el detalle **no** filtra el `estado`: una inscripción r
 }
 ```
 
+- `pruebas[].domador`: el nombre tipeado del domador, como en el certificado; `""` si no hay (#243).
 - `pruebas[].yunta`: el compañero, sólo en las pruebas de yunta; si no, `null`.
 - `puede_baja`: con el plazo de inscripción del evento abierto, `true`. Cerrado, sólo si `puede_rehacer`. Con `estado` 0 o 3, `false`
   aunque el plazo esté abierto. Es la regla de la baja de la web, la misma que responde `DELETE /inscripciones/{id}` (#150).
@@ -2208,15 +2291,13 @@ El valor elegido se manda tal cual en `cabania` del `POST /inscripciones`; la we
 
 #### `GET /inscripciones/animales`
 
-A2. Parámetros: `sba` y/o `rp` (al menos uno), `sexo` 0/1/2, `evento` (opcional). Devuelve `[{id, nombre, sba, rp, sexo, fecha_nacimiento, pelo, propio, ya_inscripto, castrado}]`: los candidatos de paso3 (macho/castrado en Pdre + Extr, hembra en Extr + Exis), sin absorbidos. `ya_inscripto` es `null` sin `evento`. `ya_inscripto` es `true` también con una inscripción rechazada en el evento (#189).
-
-`castrado` (bool, siempre presente, al final del objeto) es el **hecho** del registro: el animal está en `tblCastrados` por el HBAE/RPEX de su fila, con la misma regla que el `422 SexoCastrado` del POST. **No depende del `sexo` de la consulta**, que sigue siendo el eco de lo que pidió el socio: quien combina los dos es el cliente, que bloquea cuando `castrado && sexo == 1`. La regla es la del POST y **no la de la web**, que buscando sólo por S.B.A. deja pasar al castrado.
+A2. Parámetros: `sba` y/o `rp` (al menos uno), `sexo` 0/1/2, `evento` (opcional). Devuelve `[{id, nombre, sba, rp, sexo, fecha_nacimiento, pelo, propio, ya_inscripto, castrado}]`: los candidatos de paso3 (macho/castrado en Pdre + Extr, hembra en Extr + Exis), sin absorbidos. `ya_inscripto` es `null` sin `evento`. `ya_inscripto` es `true` también con una inscripción rechazada en el evento (#189). `castrado` (bool, siempre presente) = el animal figura en `tblCastrados` con el SBA/RP **de su registro** (no los buscados): es el hecho del `422 SexoCastrado`, que el POST emite solo si además se eligió `sexo` 1. No depende del `sexo` de la consulta, que sigue siendo eco.
 
 #### `GET /inscripciones/eventos/{id}/opciones`
 
 A3. Parámetros: `animal`, `sexo` 0/1/2, `presentacion` C/M. Devuelve `{morfologia: {categoria: {id, nombre} | null, habilitada}, tipo_aptitud: {…}, pruebas: [{prueba: {id, nombre}, modalidad: individual | yunta | equipo, categorias: [{id, nombre, propia, habilitada, cupo, ocupacion, lista_espera, unidad}]}]}` (`unidad` sólo en yunta y equipo; ver abajo): lo que paso5 ofrece para ese animal. No reemplaza al POST: «habilitada» acá y un `422` después pueden coexistir (otoño, concurrencia del cupo).
 
-`propia` dice si esa categoría tiene su propio SI/NO: las `true` de una misma prueba se acumulan, las `false` se reemplazan entre sí (una sola común por prueba). Lo calcula la misma función que el POST usa para el `422` `PruebaCategoriaUnica`, con el evento de la consulta, así que **es el único lugar de donde sacar el dato**: la regla tiene cuatro cláusulas y una depende del evento, por lo que no se puede replicar en la app.
+`propia`: `true` = la categoría tiene su propio SI/NO y se puede elegir junto con otras de la misma prueba; `false` = va en el grupo común de la prueba, que admite **una**. Es **el mismo valor** que usa el `POST /inscripciones` para el `422` `PruebaCategoriaUnica` (la misma función del núcleo), y **depende del evento** (la prueba `2` es propia sólo en el `2130`).
 
 `unidad` (`docs/plan-unidad-preseleccion.md`): **solo en las categorías de yunta y equipo** (las individuales no llevan la clave). Es la yunta o el
 equipo que ya declararon otros para este animal, para **preseleccionar** en el alta, como paso5 en la web:
@@ -2247,53 +2328,95 @@ equipo que ya declararon otros para este animal, para **preseleccionar** en el a
 
 #### `GET /jinetes`
 
-A4. Parámetros: `nombre`, `apellido`, `documento` (al menos uno; `LIKE %x%` en AND), `evento`. Devuelve `[{id, nombre, apellido, documento, tiene_deuda}]`: jinetes `Disponible = 1` y `Validado = 1`, como el popup de la web; `tiene_deuda` a la fecha del evento.
+A4. **Deprecado** (plan E, `docs/plan-e-dato-fuera-de-url.md`): pone el documento (y el nombre) de la persona buscada en la URL, que queda en el log de acceso del servidor. La app usa `POST /jinetes` desde la versión que sigue a la 2.0.0; este GET sigue funcionando igual hasta que se apague según D-2 (responderá `410` `actualizar_app`). Parámetros: `nombre`, `apellido`, `documento` (al menos uno; `LIKE %x%` en AND), `evento`. Devuelve `[{id, nombre, apellido, documento, tiene_deuda}]`: jinetes `Disponible = 1` y `Validado = 1`, como el popup de la web; `tiene_deuda` a la fecha del evento. El `200` sale con `Cache-Control: private, no-store` (documentos de terceros).
+
+#### `POST /jinetes`
+
+El mismo A4, con los datos en el body para que no viajen en la URL (plan E §B.1). La misma ruta y el mismo handler que el GET; hereda el Bearer por patrón.
+
+**Request** (`application/json`, un objeto):
+
+```json
+{"nombre": "Juan", "apellido": "", "documento": "2012", "evento": 61}
+```
+
+- `nombre`, `apellido` y `documento` son **strings JSON**; si faltan, valen `""`. Tiene que venir al menos uno no vacío.
+- `evento` es un **entero JSON mayor que 0**, obligatorio.
+- Se rechaza, no se normaliza: `"61"`, `1.5`, `0`, `-1` y `null` en `evento`, y `2012` (número), `null`, una lista o un objeto en un texto dan `400` con ese `campo`.
+
+**Respuestas**: las mismas que el GET, byte a byte, más `Cache-Control: private, no-store` en el `200`.
+
+| status | code | cuándo |
+|---|---|---|
+| `200` | — | el array de siempre |
+| `400` | `entrada_invalida` + `campo` | `campo: "cuerpo"`: body ausente, sin `Content-Type: application/json`, no es un objeto (`[]`, `["a"]`, `"x"`, JSON roto). El campo: tipo equivocado o búsqueda vacía (`{}` ⇒ `nombre`, D-149-1). **También** si el POST trae `nombre`, `apellido`, `documento` o `evento` en el query string (`campo` = esa clave, antes de mirar el body): el dato no se acepta por URL en el método nuevo. Otras claves en el query se ignoran |
+| `401` | — | sin Bearer o con uno vencido (middleware) |
+| `403` | `usuario_solo_web` / `usuario_no_habilitado` | igual que el GET |
+| `404` | `evento_inexistente` | igual que el GET |
+| `503` | `base_no_disponible` | igual que el GET |
+
+Es un POST **de lectura**: no escribe y repetirlo da lo mismo; la app puede reintentarlo. No se cachea (un POST no es cacheable por defecto, y además va `no-store`). CSRF no aplica: la autenticación es el header `Authorization`, que un sitio ajeno no puede poner sin preflight; la API no usa cookies de sesión.
 
 #### `GET /domadores`
 
-A5. Parámetros: `nombre`, `apellido`, `documento` (al menos uno; en OR). Devuelve `[{id, nombre, apellido, documento}]`.
+A5. **Deprecado** (plan E), por lo mismo que `GET /jinetes`: la app usa `POST /domadores`; este GET se apaga según D-2. Parámetros: `nombre`, `apellido`, `documento` (al menos uno; en OR). Devuelve `[{id, nombre, apellido, documento}]`. El `200` sale con `Cache-Control: private, no-store`.
+
+#### `POST /domadores`
+
+El mismo A5 con los datos en el body: `{"nombre": "", "apellido": "", "documento": "2012"}`, con las mismas reglas de tipos, de forma del body y de query string que `POST /jinetes` (`evento` no existe en esta ruta; en el query string se rechaza igual). Respuestas: las del GET más `Cache-Control: private, no-store` en el `200`; sin `404`.
 
 #### `GET /inscripciones/yunta-candidatos`
 
-A6. Parámetros: `sba`, `sexo` 1/2; opcionales `evento`, `prueba`, `categoria`, `animal` (el que se inscribe). Devuelve `[{id, nombre, sba, rp, sexo, permitido}]`: los compañeros de yunta por SBA (Exis si `sexo` = 2, si no Pdre; más Extr). `permitido` se evalúa sólo con evento, prueba de yunta y categoría, como la web: `false` si otra inscripción ya lo eligió de compañero en esa categoría.
+A6. Parámetros: `sba`, `sexo` 1/2; opcionales `evento`, `prueba`, `categoria`, `animal` (el que se inscribe). Devuelve `[{id, nombre, sba, rp, sexo, permitido}]`: los compañeros de yunta por SBA (Exis si `sexo` = 2, si no Pdre; más Extr). `permitido` se evalúa sólo con evento, prueba de yunta y categoría, como la web: `false` si otra inscripción ya lo eligió de compañero en esa categoría, **o si él mismo ya está inscripto en esa categoría con otro compañero** (las dos consultas de `modules/caballos.php`; desde #273 el `POST` aplica las mismas dos y responde `YuntaOcupada`).
 
 #### `GET /equipos`
 
-A7. Parámetros: `animal`, `evento`; opcionales `prueba`, `categoria`. Devuelve `[{id, nombre, anio, animales: [{id, nombre, sba, rp, sexo, jinete: {id, nombre, apellido} | null}], habilitado, jinetes_inhabilitados: [nombres], bloqueado, bloqueado_por}]`: los equipos del animal del año en curso; `habilitado` = ningún jinete con deuda; `bloqueado` (sólo con prueba y categoría; si no, `null`) = un integrante ya está en OTRO equipo en esa prueba, y `bloqueado_por` su nombre.
+A7. Parámetros: `animal`, `evento`; opcionales `prueba`, `categoria`. Devuelve `[{id, nombre, anio, animales: [{id, nombre, sba, rp, sexo, jinete: {id, nombre, apellido} | null}], habilitado, jinetes_inhabilitados: [nombres], bloqueado, bloqueado_por}]`: los equipos del animal del año en curso; `habilitado` = ningún jinete con deuda; `bloqueado` (sólo con prueba y categoría; si no, `null`) = un integrante ya está en OTRO equipo inscripto en esa prueba y unidad de categorías (A y B, 15 y 29, cuentan como una), con la misma regla que el validador del alta (#276), y `bloqueado_por` su nombre.
 
 #### `POST /equipos`
 
-Crea un equipo de Aparte Campero: el `equipo_agregar.php` de la web, de donde salen todas las reglas. Protegido; queda a nombre del usuario del token y en el año en curso (`anio` no se manda). Body:
+Crea un equipo de Aparte Campero (el `equipo_agregar.php` de la web) para el usuario del token (plan `docs/plan-equipo-crear.md`, D-1 a
+D-6). Protegido. Body JSON:
 
 ```json
 {
-  "nombre": "LOS FRASQUEADOS",
+  "nombre": "Los Nandues",
   "evento": 2130, "prueba": 6, "categoria": 15,
   "animales": [
-    { "animal": { "tabla": "IdExis", "id": 9059010, "sexo": 2 }, "jinete": 7 },
-    { "animal": { "tabla": "IdPdre", "id": 134355, "sexo": 0 }, "jinete": 8 },
-    { "animal": { "tabla": "IdExtr", "id": 6703,   "sexo": 1 }, "jinete": 9 }
+    {"animal": {"tabla": "IdPdre", "id": 12345, "sexo": 0}, "jinete": 777},
+    {"animal": {"tabla": "IdExis", "id": 2345, "sexo": 2}, "jinete": 778},
+    {"animal": {"tabla": "IdExtr", "id": 345, "sexo": 1}, "jinete": 779}
   ]
 }
 ```
 
-- `nombre`: texto UTF-8 hasta 255 bytes en CP1252 (lo que no existe en CP1252 es 400); se guarda recortado.
-- `evento` es obligatorio; `prueba` y `categoria` son opcionales, pero conviene mandarlas: el 201 es **exactamente** el elemento que daría `GET /equipos` con esos parámetros, y `habilitado` / `bloqueado` sólo se evalúan con ellas. Un equipo recién creado puede venir bloqueado (un integrante ya está en otro equipo de esa prueba).
-- `animales`: exactamente 3, en el orden del equipo. Un `animal` o `jinete` faltante es 422, no 400.
-- ⚠️ El `sexo` **no es el de la yunta**: es la etiqueta que eligió el socio al buscar el animal (el `data-sexo` del popup de la web) y admite el 0 — `IdExis` 2; `IdPdre` 1 o 0 (castrado); `IdExtr` 0, 1 o 2. Cuatro de cada diez integrantes reales son castrados en `IdPdre`, así que forzar el 1 como hace la yunta (`companieroAPayload`) dejaría afuera a la mayoría. Por eso los integrantes se buscan con la A2 (`GET /inscripciones/animales`, que acepta `sexo` 0) y no con la A6.
-- El animal se guarda por su superviviente (el id unificado), y `GET /equipos` lo encuentra por los dos.
+- `nombre`: texto UTF-8, hasta 255 bytes en CP1252 (lo que no existe en CP1252 es 400); se guarda recortado (`trim`), como la web.
+- `evento` es obligatorio; `prueba` y `categoria` son opcionales: el 201 es exactamente lo que daria `GET /equipos?animal=<animal 1>&evento&prueba&categoria`
+  para el equipo nuevo (`habilitado` y `bloqueado` dependen del evento y de la unidad).
+- `animales`: exactamente 3, en el orden del equipo. `sexo` es la etiqueta del popup de la web: `IdExis` 2; `IdPdre` 1 o 0 (castrado); `IdExtr` 0, 1 o 2.
+  Un `animal` o `jinete` `null`/ausente no es 400: es `AnimalFaltante`/`JineteFaltante` (422), como en la web.
+- El animal se guarda por su **superviviente** (el id unificado), y `GET /equipos` lo encuentra tanto por el id pedido como por el superviviente.
 
-Respuesta **201**: `{"equipo": {…}}`, el mismo elemento de `GET /equipos`, así que la app lo deja elegido sin volver a pedir la lista. ⚠️ Si el equipo quedó creado pero esa lectura falló, viene sólo `{"equipo": {"id": N}}`: eso **no** se puede mapear como equipo (saldría un trío vacío y habilitado), hay que refrescar con `GET /equipos`.
+Respuesta `201`: `{"equipo": {id, nombre, anio, animales: [{id, nombre, sba, rp, sexo, jinete: {id, nombre, apellido} | null}], habilitado,
+jinetes_inhabilitados, bloqueado, bloqueado_por}}` (el mismo elemento que devuelve `GET /equipos`). Si el equipo quedo creado pero esa lectura
+fallo, `{"equipo": {"id": N}}`.
 
-| status | `code` | cuándo |
+| status | `code` | cuando |
 |---|---|---|
 | `400` | `entrada_invalida` | el body no tiene la forma (con `campo`, p. ej. `animales[1].animal.sexo`) |
-| `403` | `usuario_solo_web` / `usuario_no_habilitado` | usuarios 1278 y 1610, que operan sólo por la web / el usuario del token no está habilitado |
+| `401` | — | sin token, o invalido |
+| `403` | `usuario_solo_web` | 1278 y 1610 (operan solo por la web) |
+| `403` | `usuario_no_habilitado` | el usuario del token no existe o no esta habilitado |
 | `404` | `evento_inexistente` | el `evento` del body no existe |
-| `422` | `equipo_invalido` | `errores: [{codigo, campo}]`, todos juntos y en el orden de la web |
-| `503` | `base_no_disponible` | la base no respondió, o había otro alta en curso. Seguro de reintentar: nunca queda un equipo a medias |
+| `422` | `equipo_invalido` | `errores: [{codigo, campo}]`, todas juntas y en el orden de la web: `NombreFaltante`, `NombreRepetido` (mismo nombre en el anio, sin distinguir caja, acentos ni espacios finales), `AnimalFaltante`, `JineteFaltante`, `AnimalInexistente`, `JineteNoDisponible` (no disponible o no validado), `AnimalRepetido` (el mismo animal dos veces, tambien un absorbido y su superviviente), `EquipoDuplicado` (ya existe un equipo del anio con las mismas 3 ternas animal/tabla/jinete; con otro jinete no es duplicado), `AnimalAjeno` (ninguno de los 3 es del usuario) |
+| `503` | `base_no_disponible` | la base no responde, no se pudo tomar el lock del anio (5 s) o fallo un INSERT (se deshace todo: nunca queda un equipo con menos de 3 integrantes) |
 
-⚠️ El `code` del 422 es `equipo_invalido`, **no** `inscripcion_invalida`, y los códigos son otros, así que los textos van en su propia tabla (`TEXTOS_EQUIPO` en `src/erroresInscripcion.js`): `NombreFaltante`, `NombreRepetido` (mismo nombre en el año, sin distinguir caja, acentos ni espacios finales, y entre todos los socios), `AnimalFaltante`, `JineteFaltante`, `AnimalInexistente`, `JineteNoDisponible`, `AnimalRepetido` (también un absorbido contra su superviviente), `EquipoDuplicado` (ya existe un equipo del año con las mismas 3 ternas animal/tabla/jinete; con otro jinete no es duplicado) y `AnimalAjeno`. La pertenencia se valida pero alcanza con **1 de los 3** animales propio: exigir los tres habría bloqueado el 69% de los equipos reales del año. Dos pedidos simultáneos con el mismo nombre crean un solo equipo; el otro recibe `NombreRepetido`.
+Dos POST simultaneos con el mismo nombre no crean dos equipos: el chequeo y el INSERT van dentro de un `GET_LOCK` por anio (D-5). La web no
+toma ese lock. Si el request muere despues del `GET_LOCK` sin pasar por el `finally` (un fatal de memoria no es Throwable), un
+`register_shutdown_function` hace `ROLLBACK` (la transaccion que quedo abierta en el link persistente no la cierra ni el reset con que PHP reusa el
+link: en MariaDB 10.11 queda zombie) y suelta el lock; lo unico que no cubre es un SIGKILL del worker: ahi el lock vive hasta que muera la conexion,
+y mientras tanto los demas workers dan 503 al vencer los 5 s (medido en `tests/equipo-crear`, L1). Divergencias deliberadas con la web (plan 2.6): el id guardado es el superviviente, el texto del jinete sale de `tblJinetes`,
+`NombreRepetido` si dispara con acentos, un animal inexistente o repetido es 422 y una falla a mitad deshace todo.
 
 ### Perfil
 
@@ -2341,6 +2464,449 @@ o un header se ignoran). **Cache**: `Cache-Control: private, no-store` (datos pe
 | `403` | `usuario_no_habilitado` | el usuario del token no existe o no está habilitado (el mismo body que `/inscripciones`) |
 | `503` | `base_no_disponible` | la base no responde |
 
+### Carnet de socio y verificación (#63/#64)
+
+El carnet de socio con QR (#63) y la página pública que abre ese QR (#64). Plan: `docs/plan-63-64-carnet-verificacion.md`. Cada cuenta
+tiene **un solo token vivo** (32 caracteres hex en minúscula), y el QR lleva la URL `{base}/v/{token}`. Quién tiene carnet: la cuenta
+habilitada (`Estado = 1`, `Habilitado = 1`) con número de socio, **sea cual sea su situación en el padrón** (la misma regla de número y
+categoría que `/perfil`). Esa regla se vuelve a mirar **en cada escaneo**: si la cuenta deja de calificar, su QR deja de validar sin
+rotar nada.
+
+Las tres rutas `/perfil/carnet*` son **protegidas** (`Authorization: Bearer <access_token>`), y el usuario sale **sólo** del token, como
+en `/perfil`. Las dos de verificación son **públicas**.
+
+#### `POST /perfil/carnet`
+
+**Emite el carnet, o devuelve el que ya existe.** Es idempotente: si la cuenta ya tiene token, no lo cambia y devuelve la misma URL. La
+app puede llamarlo **cada vez que entra a la pantalla del carnet**. La primera vez crea el token (escribe); las siguientes no cambian
+nada. Sin body de entrada. **Cache**: `Cache-Control: private, no-store` en el `200`.
+
+```json
+{
+  "carnet": {
+    "url": "https://api.caballoscriollos.com/v/0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+    "emitido": "2026-10-28 14:05:31"
+  }
+}
+```
+
+- `url`: lo que codifica el QR. La base es la `api_url` de la configuración de la API o, si no está, el host del request. El token
+  **sólo** viaja en esta URL: no hay otro campo con el token.
+- `emitido`: desde cuándo vale **este** token. Es la fecha de la última rotación, o la de emisión si nunca se rotó. Sale tal como la
+  guarda la base (`AAAA-MM-DD HH:MM:SS`, sin zona horaria).
+
+#### `POST /perfil/carnet/rotar`
+
+**Token nuevo**: el QR anterior deja de validar en el acto (las respuestas de verificación son `no-store`). Devuelve el **mismo shape**
+que `POST /perfil/carnet`, con la URL nueva y `emitido` = ahora. Si la cuenta todavía no tenía carnet, hace lo mismo que emitir. Sin
+body de entrada.
+
+**Dos teléfonos con la misma cuenta.** Un solo token por cuenta: después de rotar desde un teléfono, el carnet que muestra el otro
+(su QR, su PDF guardado) **deja de validar**. El contrato **no avisa** al otro teléfono: no hay push ni evento. La única forma de
+enterarse es pedirlo: un `POST /perfil/carnet` desde el segundo teléfono devuelve la URL nueva, distinta de la que tenía (también cambia
+`emitido`). Escanear el QR viejo da `404` en la verificación.
+
+La ACCC también puede rotar el token de una cuenta por SQL (D-63-2 b): un QR puede dejar de validar **sin que ningún teléfono haya
+rotado**, y la app se entera de la misma forma, pidiendo `POST /perfil/carnet`.
+
+#### `GET /perfil/carnet.pdf`
+
+El carnet en PDF, tamaño tarjeta (85,6 × 54 mm): nombre, número de socio, categoría (si la cuenta tiene) y el QR. **La URL no se imprime**:
+el QR es la única vía al token. Lleva la leyenda fija «Datos declarados en la cuenta del socio. No informa estado de cuota.» y nada de
+vigencia. Dice exactamente lo mismo que la verificación pública de ese token.
+
+Se baja **como el certificado de inscripción**: con el Bearer de la app, `Content-Type: application/pdf`,
+`Content-Disposition: inline; filename="carnet.pdf"`, `Cache-Control: private, no-store`. No hay URL pública ni link firmado. La diferencia
+con el certificado: **sólo lee y no emite**. Si la cuenta todavía no tiene token, da `404 sin_carnet`, así que la app tiene que llamar
+antes a `POST /perfil/carnet`.
+
+| status | `code` | cuándo (las tres rutas `/perfil/carnet*`) |
+|---|---|---|
+| `401` | — | sin token, o inválido (`WWW-Authenticate: Bearer`) |
+| `404` | `sin_carnet` | la cuenta no califica (sin número de socio, `Estado` o `Habilitado` distinto de 1, o no existe). No escribe nada. En el PDF, además: la cuenta todavía no tiene token |
+| `500` | `error_escritura` | `POST /perfil/carnet` y `/rotar`: no se pudo guardar el token después de un reintento |
+| `503` | `base_no_disponible` | la base no responde |
+| `503` | — | la autenticación no está configurada en el servidor (el `503` de los endpoints protegidos) |
+
+A diferencia de `/perfil`, una cuenta no habilitada no da `403 usuario_no_habilitado`: da `404 sin_carnet`.
+
+#### `GET /socios/verificacion/{token}` y `GET /v/{token}`
+
+**La verificación pública** del carnet. Las dos rutas dan **el mismo veredicto**: `/socios/verificacion/{token}` responde JSON para la
+app, y `/v/{token}` (la URL del QR, corta para que el QR sea chico) responde una página HTML para la cámara de cualquier teléfono.
+No llevan token de sesión.
+
+```json
+{"socio": {"nombre": "Juan Pérez", "numero": "3072", "categoria": "Activo"}, "valido": true}
+```
+
+- `nombre`: el de la **cuenta** (`Nombre` + `Apellido` como los cargó el socio). Si los dos están vacíos, la razón social. **No** es el
+  nombre del padrón.
+- `numero`: string, como en `/perfil`. `categoria`: la regla de `/perfil` (la de la cuenta; si no tiene, la del padrón), o `null`. Con
+  `null`, la página HTML no muestra el renglón.
+- **Sólo** esos tres datos. **No** se exponen: el id de la cuenta, el id del padrón, `nombre_padron`, el email, los teléfonos, el
+  DNI/CUIT, ni nada de vigencia, cuota o situación en el padrón.
+
+**Un token mal formado, inexistente, rotado o de una cuenta que ya no califica dan la MISMA respuesta**, byte a byte: `404`. **No** es
+`200` con `valido: false`.
+
+```json
+{"valido": false}
+```
+
+En HTML, el mismo `404` con la página «Carnet no válido». Ese body **no** trae el envelope de error (`error`/`status`/`message`): la app
+lo distingue por el status.
+
+**Rate limit**: cada verificación inválida cuenta por IP. Con **20 inválidas en 10 minutos**, esa IP recibe `429` (con
+`Retry-After: 600`) en **todas** las verificaciones, también en las de tokens válidos, hasta que pase la ventana. Las válidas no se
+registran (ni cuentan para el límite).
+
+Headers en las dos rutas, en `200`, `404`, `429` y `503` (no en el `500`): `Cache-Control: no-store`, `X-Robots-Tag: noindex`,
+`Referrer-Policy: no-referrer`.
+
+| status | `code` | cuándo | `/socios/verificacion/{token}` | `/v/{token}` |
+|---|---|---|---|---|
+| `200` | — | válido | `{"socio": {...}, "valido": true}` | página con nombre, número y categoría |
+| `404` | — | mal formado, inexistente, rotado o no califica | `{"valido": false}` (sin envelope) | página «Carnet no válido» |
+| `429` | — | demasiadas inválidas desde esa IP; `Retry-After: 600` | envelope con `message`, sin `code` | página HTML con el mensaje |
+| `503` | — | la verificación no está configurada en el servidor (falla cerrado); o la base deja de responder **después** del chequeo del rate limit (o no hubo chequeo: request sin IP) | envelope con `message`, sin `code` | página HTML con el mensaje |
+| `500` | — | **la base no responde** (el caso típico: el chequeo del rate limit es la primera lectura y su error no se convierte en `503`) | envelope `"Internal Server Error"` | **el mismo JSON** (no HTML), sin los headers de arriba |
+
+Las rutas de verificación **no tienen `code`**: la app decide por el status. Que la base caída dé `500` y no `503` es lo que hace el
+código hoy, no una decisión: está anotado como seguimiento.
+
+**No definido por el contrato** (lo decide la app o queda pendiente):
+
+- Si la app tiene que avisar o pedir confirmación antes de rotar, y qué le dice al socio sobre los carnets impresos o guardados en
+  otro teléfono que dejan de validar.
+- Si el segundo teléfono vuelve a pedir `POST /perfil/carnet` en cada apertura del carnet para enterarse de una rotación, o se queda con
+  lo que guardó.
+- Si la app muestra el QR armándolo ella con `url`, o sólo con el PDF. El contrato da las dos cosas.
+- Cómo muestra la app un `429` de la verificación (en el predio, muchos teléfonos pueden salir por la misma IP).
+
+### Uso de la app (`POST /uso`)
+
+Registro de uso de la app **sin datos de la cuenta**. Plan: `docs/plan-b-uso.md`. Es **pública**: no lleva `Authorization`, y si viene se ignora. La app
+manda cada tanto un lote con lo que pasó y no espera nada de la respuesta (fire-and-forget). El body de la respuesta está para los tests y
+para depurar.
+
+**Sin identificar al usuario, a propósito** (no es anonimato absoluto: en un día con un solo usuario, o con una `Version` rara, los totales son de quien mandó el POST, y su IP queda en el log de acceso):
+- **no se acepta `device_id`**: si viene, el lote entero da `400`. Lo mismo pasa con cualquier clave fuera de la lista;
+- del `cuando` se guarda **el día, no la hora**;
+- `id` sólo va en las pantallas de evento, noticia y caballo;
+- se guardan **totales por día**: no se registra qué consultó cada persona ni qué cosas vinieron juntas (sin lote, orden ni hora).
+
+```json
+{
+  "plataforma": "ios",
+  "version": "2.0.1",
+  "eventos": [
+    {"que": "seccion",  "cual": "carnet",      "cuando": "2026-11-06 11:29:04"},
+    {"que": "tab",      "cual": "RankingsTab", "cuando": "2026-11-06 11:29:40"},
+    {"que": "pantalla", "cual": "EventDetail", "cuando": "2026-11-06 11:30:02", "id": 2276},
+    {"que": "pantalla", "cual": "HorseDetail", "cuando": "2026-11-06 11:30:30", "id": "pdre:119914"},
+    {"que": "busqueda_vacia", "cual": "pedigree", "cuando": "2026-11-06 11:31:10"},
+    {"que": "error",    "cual": "rankings_500", "cuando": "2026-11-06 11:32:00"}
+  ]
+}
+```
+
+**El lote.** Si algo de esto falla, se rechaza entero y no se escribe nada:
+
+| campo | regla | si no |
+|---|---|---|
+| `Content-Type` | `application/json`, con un objeto JSON | `400` `entrada_invalida`, `campo: "cuerpo"` |
+| claves | **exactamente** `plataforma`, `version` y `eventos` | `400`, con `campo` = la clave que sobra o falta |
+| `plataforma` | `"ios"` o `"android"` | `400` |
+| `version` | `N.N.N`, de 1 a 3 dígitos cada uno | `400` |
+| `eventos` | lista de 1 a 100 | `400` si está vacía o no es lista; `413` `lote_grande` si tiene más de 100 |
+| tamaño | hasta 32.768 bytes | `413` `lote_grande` |
+
+**Cada evento.** Si un evento es inválido, se descarta **sólo él**, con su motivo, y el resto del lote sigue:
+
+| campo | regla | motivo del descarte |
+|---|---|---|
+| — | un objeto JSON | `evento_invalido` |
+| claves | sólo `que`, `cual`, `cuando` e `id` | `clave_desconocida` |
+| `que` | `seccion`, `tab`, `pantalla`, `busqueda_vacia` o `error` | `que_desconocido` |
+| `cual` | `[A-Za-z0-9_]`, de 1 a 40 | `cual_invalido` |
+| `cuando` | `YYYY-MM-DD HH:MM:SS`, fecha válida, con el día entre hoy−7 y hoy+1 (hora AR) | `cuando_invalido` / `cuando_fuera_de_rango` |
+| `id` | sólo en `pantalla`: `EventDetail` y `NewsDetail` → entero JSON > 0; `HorseDetail` → `"pdre:N"`, `"exis:N"` o `"extr:N"` (el id de `/animales/{id}`) | `id_no_permitido` / `id_invalido` |
+
+**Regla de contrato para la app.** En `busqueda_vacia`, `cual` es **la sección** (`pedigree`), **nunca lo buscado**. La regex corta
+un término con espacio o tilde, pero uno de una palabra ASCII pasaría.
+
+**Reglas del lado de la app** (las definió la app; la API no las puede verificar):
+- en `error`, `cual` es `<primer tramo de la ruta>_<status>` (por ejemplo `eventos_500`), sin id;
+- no se registran los `401`, los errores del propio `/uso` ni las fallas de red.
+
+**Respuestas:**
+
+| status | cuándo |
+|---|---|
+| `200` `{"aceptados": n, "descartados": [{"i": índice, "motivo": "…"}]}` | lote válido (`n` puede ser 0) |
+| `400` `entrada_invalida` + `campo` | la estructura del lote |
+| `413` `lote_grande` | más de 100 eventos o más de 32 KB |
+| `429` `limite` + `Retry-After: 600` | más de 300 lotes desde la misma IP en 10 minutos |
+| `429` `cupo_diario` | algún día que el lote escribe ya tiene 20.000 filas o más |
+| `503` `no_configurado` | sin secreto del servidor o sin la IP del cliente (`REMOTE_ADDR`): sin una de las dos no hay rate limit, así que falla cerrado |
+| `503` `base_no_disponible` | la base falló. El log del servidor no guarda nada del lote |
+
+Los errores usan el envelope estándar más `code`: `{"error": true, "status": 400, "message": "…", "code": "entrada_invalida", "campo": "device_id"}`.
+
+**Dónde queda.**
+- `tblApiUso` (migración `docker/db/migrations/2026-11-06_uso.sql`) guarda un contador por día, `que`, `cual`, `id`, plataforma y
+  versión.
+  - No tiene hora, ni lote, ni AUTO_INCREMENT.
+  - **No vence**: no hay purga. La cota es el cupo de 20.000 filas por día. Es blando: se puede pasar por las claves de un lote o por
+    lotes concurrentes.
+- El rate limit escribe una fila por lote en `tblApiIntentos`, con `Ambito = 'uso'` y la IP como HMAC. Eso incluye los `400` y los
+  `413` por tamaño del body; no incluye el `413` por `Content-Length` ni los `429`. Esa tabla se purga a los 90 días, como el login.
+
+### Pagos de jinetes
+
+Pagar la cuota de un jinete (anual o semestral) o su registro en un evento, con Mercado Pago Checkout Pro. Es **el mismo pago de la
+web** (`expositores_jinetes_pagar_do.php`): la misma fila en `tblJinetesPagos`, los mismos precios (`tblJinetesCostos`, que se editan
+en adminexpo), la misma cuenta de MP y el mismo webhook, que es el que acredita. Plan: `docs/plan-pagos-jinetes.md`.
+
+Las cinco rutas son protegidas (`Authorization: Bearer <access_token>`) y responden con `Cache-Control: private, no-store`. Antes de
+todo, igual que el alta de inscripción:
+
+| status | `code` | cuándo |
+|---|---|---|
+| `401` | — | sin token, o inválido |
+| `403` | `usuario_solo_web` | cuentas operativas que pagan sólo por la web |
+| `403` | `usuario_no_habilitado` | el usuario del token no existe o no está habilitado |
+| `503` | `base_no_disponible` | la base no responde |
+
+Se puede pagar por **cualquier jinete validado** (como en la web), y el pago queda a nombre del usuario que lo crea. Lo que se expone
+del jinete es nombre, apellido y "vigente hasta": **nunca** el documento ni el monto del saldo a favor (el `409 tiene_saldo_a_favor` de
+`POST /pagos` indica que existe). **La app nunca manda un monto**: lo pone
+el servidor, y un `monto`, `Total` o `unit_price` en el body se ignora.
+
+**El flujo en la app:**
+1. `POST /pagos` y abrir `checkout_url` en el navegador (`Linking.openURL`).
+2. MP vuelve a `https://caballoscriollos.com/espanol/pago-app.html` ("Volvé a la app"). La página no tiene datos.
+3. Al volver la app al frente, `GET /pagos/{id}` unas veces, con espera, hasta `acreditado`. Acredita el webhook, no la vuelta: un
+   pago aprobado puede tardar unos segundos en verse.
+4. El error `JineteImpago` de la inscripción lleva a "Pagar" con el `id` del jinete. Cuando el pago se acredita, la inscripción ya
+   no da `JineteImpago`.
+
+#### `POST /pagos/jinetes/buscar`
+
+Para pagar fuera de una inscripción (dentro de una, la app ya tiene el `id` del jinete de `POST /jinetes`). El documento va en el body,
+no en la URL.
+
+```json
+{"documento": "12345678"}
+```
+
+`documento`: string (o entero) de 6 a 11 dígitos. Coincidencia **exacta** con el documento del jinete (no es una búsqueda por
+prefijo), sólo jinetes validados, a lo sumo 5:
+
+```json
+[{"id": 123, "nombre": "Juan", "apellido": "Pérez"}]
+```
+
+| status | `code` | cuándo |
+|---|---|---|
+| `200` | — | la lista; vacía si no hay |
+| `400` | `entrada_invalida` (`campo: "documento"`) | falta, o no son de 6 a 11 dígitos |
+
+#### `GET /pagos/jinetes/{id}`
+
+Lo que se puede pagar por ese jinete hoy.
+
+```json
+{
+  "jinete": {"id": 123, "nombre": "Juan", "apellido": "Pérez"},
+  "vigente_hasta": "2027-03-01",
+  "exento": null,
+  "opciones": [
+    {"concepto": "anual", "monto": 45000, "vigente_hasta": "2027-12-01"},
+    {"concepto": "semestral", "monto": 25000, "vigente_hasta": "2027-06-01"},
+    {"concepto": "evento", "monto": 15000, "eventos": [{"id": 3260, "denominacion": "Exposición …", "desde": "2026-12-10"}]}
+  ],
+  "pago_pendiente": {"id": 812, "concepto": "anual"}
+}
+```
+
+- `vigente_hasta`: hasta cuándo tiene la cuota paga el jinete, o `null`.
+- `exento`: `null`, `"socio"` o `"bonificado"`. Un jinete exento no paga: `opciones` va vacío.
+- En cada opción, `monto` es lo que se cobra (entero, ARS). `vigente_hasta` de anual y semestral es hasta cuándo queda la cuota si se
+  paga hoy: **hoy + 1 año** y **hoy + 6 meses**, como en la web. Pagar antes de vencer no suma: arranca hoy.
+- `eventos`: los que tienen la inscripción abierta hoy, menos los que el jinete ya tiene pagos. Si no queda ninguno, no aparece la
+  opción `evento`. `desde` es la fecha de inicio del evento.
+- `pago_pendiente`: el último pago pendiente de hoy **de este usuario** para el jinete, o `null`.
+
+| status | `code` | cuándo |
+|---|---|---|
+| `404` | `jinete_inexistente` | no existe o no está validado |
+| `503` | `sin_precios` | no hay precios vigentes cargados en adminexpo |
+
+#### `POST /pagos`
+
+```json
+{"jinete": 123, "concepto": "anual"}
+{"jinete": 123, "concepto": "semestral"}
+{"jinete": 123, "concepto": "evento", "evento": 3260}
+```
+
+`jinete` y `evento` son enteros JSON. `evento` va sólo con `concepto: "evento"`. Crea el pago pendiente y la preferencia de Mercado
+Pago (vence a las 24 h). Si este usuario ya tiene un pendiente **de hoy** para el mismo jinete, concepto, evento y precio, **reusa
+esa fila** con una preferencia nueva: un doble tap no crea dos pagos.
+
+```json
+{"id": 812, "estado": "pendiente", "concepto": "anual", "monto": 45000, "vigente_hasta": "2027-12-01",
+ "checkout_url": "https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=…"}
+```
+
+`vigente_hasta` es `null` en un pago por evento.
+
+| status | `code` | cuándo |
+|---|---|---|
+| `201` | — | pago nuevo |
+| `200` | — | se reusó el pendiente de hoy (misma forma) |
+| `400` | `entrada_invalida` + `campo` | `jinete`, `concepto` o `evento` mal |
+| `404` | `jinete_inexistente` | no existe o no está validado |
+| `409` | `jinete_exento` (+ `exento`) | socio o bonificado: no paga |
+| `409` | `tiene_saldo_a_favor` | el jinete tiene saldo a favor: se paga por la web, que lo descuenta |
+| `429` | `demasiados_pagos_pendientes` | el usuario ya creó 10 pagos pendientes hoy (de cualquier jinete, también por la web). Reusar un pendiente no cuenta. No llama a MP ni crea nada |
+| `409` | `pago_en_curso` | otro `POST /pagos` del mismo usuario y jinete todavía no terminó; reintentar |
+| `409` | `pago_no_pendiente` (+ `id`) | el pendiente que se iba a reusar se acreditó (o se anuló) mientras se pedía la preferencia: consultar `GET /pagos/{id}` |
+| `422` | `evento_ya_pagado` | el jinete ya tiene pago ese evento |
+| `422` | `evento_no_disponible` | el evento no tiene la inscripción abierta hoy |
+| `502` | `mp_no_disponible` | Mercado Pago falló o tardó más de 20 s. No queda nada creado; reintentar |
+| `503` | `pagos_no_configurado` | el servidor no tiene las credenciales de Mercado Pago |
+| `503` | `sin_precios` | no hay precios vigentes |
+
+#### `GET /pagos/{id}`
+
+El estado de un pago. **Sólo el usuario que lo creó**: el de otro da 404, igual que uno que no existe. Lee la base, no consulta a MP.
+
+```json
+{"id": 812, "estado": "acreditado", "concepto": "evento", "monto": 15000,
+ "jinete": {"id": 123, "nombre": "Juan", "apellido": "Pérez"},
+ "evento": {"id": 3260, "denominacion": "Exposición …"},
+ "vigente_hasta": null, "fecha": "2026-12-01 10:15:00", "fecha_acreditacion": "2026-12-01 10:16:30"}
+```
+
+- `estado`: `pendiente`, `acreditado` o `anulado`. Un pago rechazado en MP sigue `pendiente`: en el checkout se puede reintentar con
+  otro medio, o pedir otro `POST /pagos`.
+- `vigente_hasta`: la del pago (anual o semestral); `null` en uno por evento.
+- `evento`: `null` si no es por evento.
+
+| status | `code` | cuándo |
+|---|---|---|
+| `404` | `pago_inexistente` | no existe, o es de otro usuario |
+
+**Configuración del servidor.** El token y la URL de Mercado Pago son los de la web: `Config::MercadoPagoAccessToken` y
+`Config::MercadoPagoUrlApi` del `class.config.php` del sitio. Sólo para los tests, `API_MP_ACCESS_TOKEN` y `API_MP_URL` ganan sobre él
+y van **en par**: si está una, las dos salen del entorno. `API_MP_NOTIFICATION_URL` y `API_MP_BACK_URL` cambian el webhook y la página
+de vuelta (por defecto, los de `caballoscriollos.com`). El token no aparece en ningún log ni respuesta.
+
+#### `POST /pagos/jinetes/no-vigentes`
+
+Los jinetes que **deben** la cuota, para elegir a quién pagar (plan `docs/plan-jinetes-no-vigentes.md`, Pieza N). Es la lista «Jinetes No
+Vigentes» de la web (`expositores_jinetes.php?Pago=0`): **todo el padrón** de jinetes validados que no están al día, no solo los del
+usuario. Protegida, con el mismo 401/403/503 de arriba y `Cache-Control: private, no-store`. Es POST para que lo buscado no quede en la
+URL ni en el log de acceso; no escribe nada.
+
+```json
+{"apellido": "gom", "nombre": "", "pagina": 1}
+```
+
+Todo es opcional: sin filtro trae el padrón entero, de a 20 (como la web). El body se lee sólo con `Content-Type: application/json`:
+sin ese header (o con un body que no es un objeto JSON) se ignora y responde la página 1 sin filtro.
+- `apellido`, `nombre`: string de hasta 64 caracteres (se recortan los blancos). Cada uno filtra con «contiene» (`LIKE '%x%'`); vacío no
+  filtra. Un `%` o un `_` buscados son literales, no comodines.
+- `pagina`: entero de 1 a 1000 (default 1).
+
+```json
+{"pagina": 1, "por_pagina": 20, "total": 3862,
+ "jinetes": [{"id": 123, "nombre": "Juan", "apellido": "Gómez", "vigente_hasta": "2025-03-10"}]}
+```
+
+- **Quién está**: validado, ni socio ni bonificado, de 13 años o más, y sin pago vigente (`vigente_hasta` vacío, o hoy o antes: el día del
+  vencimiento ya debe). Es la regla de deuda de la inscripción (`JineteTieneDeuda`) sin evento, con la fecha de hoy en Buenos Aires.
+- **Orden**: apellido, nombre e id (estable entre páginas).
+- `vigente_hasta`: el vencimiento ya pasado, o `null` si nunca pagó la cuota.
+- Sin documento ni saldo, igual que el resto de pagos.
+- Una `pagina` más allá de la última (hasta 1000) devuelve `jinetes: []` con el `total`; más de 1000 es `400`.
+- **Diferencia con la regla de deuda, igual que la web**: un jinete con la fecha de nacimiento en cero (`0000-00-00`) o con `Socio` /
+  `Bonificado` vacíos (NULL) no aparece en la lista, aunque la inscripción lo trate como deudor.
+- **Para pagar**: `GET /pagos/jinetes/{id}` con el `id` de la lista, después `POST /pagos`.
+
+| status | `code` | cuándo |
+|---|---|---|
+| `200` | — | la página; `jinetes` vacía si no hay |
+| `400` | `entrada_invalida` (`campo`: `apellido`, `nombre` o `pagina`) | un texto que no es string o pasa de 64 caracteres; `pagina` que no es un entero de 1 a 1000 |
+
+### Alta de jinete (Pieza J)
+
+<!-- Pieza J, docs/plan-jinetes-no-vigentes.md rev 2: bloque propio (la Pieza N agrega el suyo en pagos). -->
+
+#### `POST /jinetes/alta`
+
+El alta de un jinete nuevo desde la app, lo mismo que `expositores_jinetes_add.php` en la web. **Protegida**; `1278`/`1610` dan 403
+`usuario_solo_web` y un usuario no habilitado, 403 `usuario_no_habilitado`. Es `multipart/form-data` (el primero de apiv2):
+
+| campo | obligatorio | regla |
+|---|---|---|
+| `nombre` | sí | hasta 128 caracteres |
+| `apellido`, `telefono`, `email` | sí | hasta 255; `email` con la regla `IsEmail` de la web |
+| `domicilio` | sí | hasta 512 |
+| `documento` | sí | CUIT/CUIL: 11 dígitos pelados (sin guiones) con dígito verificador |
+| `fecha_nacimiento` | sí | `YYYY-MM-DD`, entre 1900-01-01 y hoy |
+| `socio`, `bonificado` | no | `0` / `1` (default `0`) |
+| `observaciones` | no | texto |
+| `dni_frente`, `dni_dorso` | sí | archivos: jpeg, png o gif (se mira el contenido, no el nombre), hasta 8 MB y 16 Mpx cada uno |
+
+Los textos entran en UTF-8 y se guardan en Windows-1252 (la base es latin1): un carácter que no existe ahí (un emoji) es un campo inválido.
+Todos menos `observaciones` son de una línea: un carácter de control (CR, LF, NUL, DEL...) también lo es.
+
+```json
+201 {"id": 45021, "nombre": "Juan", "apellido": "Pérez", "validado": true, "siguiente": "pagar"}
+```
+
+- `siguiente`: `pagar` (validado y debe: lo normal, recién creado no tiene vencimiento) ⇒ `GET /pagos/jinetes/{id}` y `POST /pagos`;
+  `nada` (validado y menor de 13: no paga); `esperar_validacion` (declaró socio o bonificado: queda `Validado = 0` hasta que lo valide la
+  Asociación, y mientras tanto `GET /pagos/jinetes/{id}` da 404). Es lo mismo que decide la web.
+- La fila queda como la deja la web: `Disponible = 1`, `FechaAlta` hoy, `FechaVencimientoPago` NULL, `CuentaCorriente` 0.
+- Se mandan los 3 mails de la web (asunto «NUEVO REGISTRO JINETE FEDERADO» al `Email1` del usuario del token, a inscripciones@ y a
+  exposiciones@), con los valores escapados y una línea «Origen: app». Que falle el mail no cambia el 201.
+
+| status | `code` | cuándo |
+|---|---|---|
+| `400` | `entrada_invalida` | `campos: [...]` con todos los que fallan. El dígito verificador se mira después del repetido. Si hay otro campo inválido, da 400 aunque el CUIT ya exista (sin `jinete_existente`): la web, en ese caso, muestra los dos errores juntos |
+| `409` | `jinete_existente` | ya hay un jinete **validado y disponible** con ese CUIT: `jinete: {id, nombre, apellido}`, para ir directo a pagar |
+| `413` | `imagen_muy_grande` | una foto de más de 8 MB o 16 Mpx, o el pedido entero más grande que `post_max_size` |
+| `503` | `ocupado` | otra alta con el mismo CUIT (por la app o por la web) tiene el lock hace 5 s; reintentar |
+| `503` | `base_no_disponible` | la base no responde |
+
+**Repetidos: la misma regla que la web, en un solo lugar.** `ReglasInscripcion::JineteDocumentoOcupado` (librería de espanol) es el
+criterio de `Jinetes::GetByDocumentoNumero`: bloquea solo un jinete `Validado = 1` y `Disponible = 1` con el mismo documento. Un
+pendiente, un rechazado o uno con `Disponible = 0` **no** bloquean: la persona se puede volver a registrar, como en la web (decisión
+P-J1). La web pública (`expositores_jinetes_add.php`) usa la misma función desde esta pieza; adminexpo sigue con la suya, que es el mismo
+criterio.
+
+**Concurrencia.** No hay `UNIQUE` posible en `tblJinetes.DocumentoNumero` (hay repetidos legítimos). La API y la web toman el mismo
+`GET_LOCK('jinete-alta:<CUIT>', 5)` (`ReglasInscripcion::TomarLockAltaJinete`) alrededor del chequeo y el INSERT; la API lo suelta en el
+`finally` y, si hubo un fatal no atrapable, al cerrar el request (la conexión es persistente). La web no usa conexión persistente y además
+lo suelta explícito.
+
+**Fotos.** Se re-codifican con GD a JPEG (big hasta 1200 px, thumb 400×400 recortada al centro). La orientación EXIF **no** se aplica, igual
+que en la web (PhpThumb tampoco; ninguno de los dos PHP trae la extensión exif): una foto de celular girada queda girada. El tope de 16 Mpx
+se mira antes de decodificar; medido, 15,9 Mpx llevan el pico de memoria a ~76 MB, dentro de los 128M. Después, se guardan con un nombre de 32 hex
+aleatorio en `{big,thumb}/` de `API_JINETES_IMG_DIR`. Por defecto es la carpeta de `Jinete::DirDni` de la web (fotos-dni, H-1), **fuera
+del docroot**: la primera que exista de `<home>/privado/jinetes/images` y `<docroot>/_privado/jinetes/images` (`Config::dirDni`, la misma
+regla). adminexpo las muestra por `jinete_dni.php`, con sesión de admin. Se escriben después del chequeo de repetido y se borran si el INSERT
+falla: un 409 o un 503 no dejan archivos. El servidor necesita `upload_max_filesize = 8M` y `post_max_size = 20M` (`public/.user.ini`).
+
+**Riesgo aceptado: no hay tope de altas** (decisión P-J3). Un usuario habilitado puede dar de alta jinetes sin límite, y cada alta manda
+3 mails, 2 a la Asociación: igual que en la web. Lo acotan que haga falta una cuenta habilitada, un CUIT con dígito verificador y dos
+imágenes válidas por alta.
+
 ## Cache
 
 Resumen de los `Cache-Control` que envía la API:
@@ -2351,15 +2917,19 @@ Resumen de los `Cache-Control` que envía la API:
 | `/noticias` | `300` (5 min) |
 | `/noticias/{id}` | `300` (5 min) |
 | `/noticias/categorias` | `3600` (1 h) |
+| `/videos` | `300` (5 min) |
 | `/vivos`, `/vivos/{id}`, `/eventos/{id}/vivos` | `60` (1 min — `estado` cambia) |
-| `/notificaciones` | `30` (badge cambia rápido) |
-| `/notificaciones/{id}` | `300` (5 min) |
+| `/notificaciones` | `30` (badge cambia rápido); con Bearer `private, max-age=30` + `Vary: Authorization` |
+| `/notificaciones/{id}` | `300` (5 min); con Bearer `private, max-age=300` + `Vary: Authorization` |
+| `/push/register`, `/push/baja` | sin header (escrituras) |
 | `/img/{coleccion}/{archivo}` | `31536000` (1 año, `immutable` + `ETag` + `304`) |
 | `/rankings` | `3600` (1 h) |
 | `/rankings/{slug}` | `300` (5 min) |
 | `/rankings/solanet/detalle` | `300` (5 min) |
 | `/delegados` | `86400` (1 día) |
 | `/perfil` | `private, no-store` (datos personales) |
+| `/perfil/carnet`, `/perfil/carnet/rotar`, `/perfil/carnet.pdf` | `private, no-store` en el `200` (los errores salen sin header) |
+| `/socios/verificacion/{token}`, `/v/{token}` | `no-store` en `200`/`404`/`429`/`503`, no en el `500` (una rotación revoca en el acto) |
 | resto | sin header (no cacheable por default) |
 
 ## Ejemplos rápidos (cURL)
@@ -2406,10 +2976,11 @@ curl "https://api.caballoscriollos.com/reglamentos?prueba=5"
 
 ## Cambios respecto de `/api`
 
-**La conducta de los endpoints es la misma que en `/api`**: las mismas firmas, parámetros, respuestas y
-errores. Cambia la URL, y se corrige la documentación donde decía algo distinto de lo que la API hace
-(y hacía) de verdad. En las filas 1 a 6 no cambió la conducta: cambia lo que dice el README. La fila 7
-es la **única diferencia de conducta**, y es de borde.
+**La conducta de los endpoints es la misma que en `/api`**, salvo lo que dice esta tabla: las mismas firmas,
+parámetros, respuestas y errores. Cambia la URL, y se corrige la documentación donde decía algo distinto de lo
+que la API hace (y hacía) de verdad. En las filas 1 a 6 no cambió la conducta: cambia lo que dice el README.
+La fila 7 es la única diferencia de conducta, y es de borde. La 8 es aditiva. La 9 fue un cambio deliberado (el
+`puntaje` de morfología pasa a ser el de mérito) que `/api` también tiene desde el PR #294: hoy no es diferencia.
 
 | | qué | antes (README de `/api`) | ahora (lo que la API hace) |
 |---|---|---|---|
@@ -2421,6 +2992,7 @@ es la **única diferencia de conducta**, y es de borde.
 | 6 | `GET /rankings/paleteada` | siempre `modo: "not_available"` | Con el filtro de año en **2026** responde `modo: "pdf"` por un override de `config/rankings_pdf.json`. Para los otros valores, se comporta como dice la sección de rankings |
 | 7 | `GET /notificaciones?since=…`: **parser de fechas** | `since` lo interpretaba PHP 5.6 | Lo interpreta PHP 8, y su parser no acepta exactamente lo mismo. Medido: `2026-07-24 ART` (abreviatura de zona vieja) en `/api` filtraba, y acá **se ignora** (devuelve todas). Con fechas `YYYY-MM-DD`, `YYYY-MM-DD HH:MM:SS`, ISO 8601 y los relativos comunes (`yesterday`, `-1 week`…) el resultado es el mismo |
 | 8 | `GET /rankings/{slug}`: **claves `origen` y `premio`, y query `calculado=1`** (E3, `docs/plan-php84-e3-web.md`) | no existían | Aditivas: `origen` (siempre; `null` fuera de `modo: ranking`) y `premio` (sólo `solanet`) se suman a la respuesta para la web; con `calculado=1` se saltean los overrides. Sin el parámetro, la respuesta de la app es la de antes más esas claves. En la paridad son divergencia declarada (`tests/paridad/casos/rankings.php`) |
+| 9 | `GET /eventos/{id}/resultados`: **`puntaje` de morfología** | la escala del **evento** (`tblPuntajesMorfologicos`: el Gran Campeón de una nacional Cab. A daba `28`), hasta el PR #294 | el **puntaje de mérito** (`tblPuntajesMeritoMorfologia`, la escala del ranking Solanet: ese Gran Campeón da `23`), con la clasificación del ranking (`PA`/`OAM`/`OAH`/`CabA` por `tblPremiosSolanetEventos`, `BPas`/`B`/`C` por la autoridad del evento) más «categoría A sin clasificar ⇒ `CabA`»; `null` si el premio no tiene mérito (3ª y 4ª mención). Cambio de contrato **deliberado**, en el mismo campo; el criterio de orden no cambia (empates: ver el Contrato de orden de `/resultados`) y tipo y aptitud sigue igual. **Igual en `/api` desde el PR #294** (misma subconsulta, copiada): no es diferencia entre las dos, y la paridad no lo declara. Ver la sección del endpoint y `docs/plan-puntaje-merito-api.md` |
 
 Las secciones de cada endpoint de arriba se revisan contra el código a medida que se porta cada módulo. Hasta
 entonces, si una sección contradice esta tabla, vale esta tabla.

@@ -11,6 +11,9 @@ import MapaScreen from './screens/MapaScreen';
 import CuentaScreen from './screens/CuentaScreen';
 import InscripcionesScreen from './screens/InscripcionesScreen';
 import CarnetScreen from './screens/CarnetScreen';
+import PagoJineteScreen from './screens/PagoJineteScreen';
+import JinetesVigentesScreen from './screens/JinetesVigentesScreen';
+import MisPagosScreen from './screens/MisPagosScreen';
 
 // Secciones con pantalla propia (overlay). Las que tienen `Component` renderizan
 // su pantalla real; el resto muestra el placeholder (SectionView).
@@ -22,6 +25,18 @@ export const SECTIONS = [
   // tranquera, con alguien esperando. Dos toques, no cuatro.
   { key: 'carnet',      label: 'Mi carnet',   icon: 'carnet', Component: CarnetScreen },
   { key: 'inscripciones', label: 'Mis inscripciones', icon: 'list', Component: InscripcionesScreen },
+  // Las dos listas de jinetes, igual que en la web, que las tiene en la misma
+  // página con un `Pago=0|1`. Acá son dos entradas y no un switch adentro de
+  // una: ésta es una consulta del padrón y la de no vigentes es el principio de
+  // un trámite (cada fila es «Realizar Pago»). Meterlas juntas obligaría a que
+  // la pantalla del pago arranque preguntando qué lista querés. Van en este
+  // orden: primero mirar, después pagar.
+  { key: 'vigentes', label: 'Jinetes vigentes', icon: 'pago', Component: JinetesVigentesScreen },
+  // Entrada propia además del camino desde el alta: la cuota de un jinete se
+  // paga también fuera de una inscripción, y para eso está el buscar por
+  // documento. Desde el alta se entra a la misma pantalla con el jinete puesto.
+  { key: 'pagos', label: 'Jinetes no vigentes', icon: 'pago', Component: PagoJineteScreen },
+  { key: 'mispagos', label: 'Mis pagos', icon: 'list', Component: MisPagosScreen },
 ];
 
 // Todo el menú en un solo listado: accesos a las tabs del footer (con `tab`) +

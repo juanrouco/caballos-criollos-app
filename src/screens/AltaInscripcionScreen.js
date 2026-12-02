@@ -13,6 +13,8 @@ import {
   crearEquipo, mapEquipoCreado, integranteAPayload,
 } from '../api';
 import HtmlBody from '../HtmlBody';
+import PagoJineteScreen from './PagoJineteScreen';
+import AltaJineteScreen from './AltaJineteScreen';
 
 // Alta de inscripción, en pasos: evento → animal → datos → participación →
 // confirmar. Cada participación lleva lo suyo: la individual un jinete, la
@@ -288,7 +290,7 @@ export default function AltaInscripcionScreen({ t, topInset, onSalir, onHecho })
         />
       )}
       {paso === 'jinete' && (
-        <PasoJinete t={t} evento={sel.evento} rol={destinoJinete?.rol} onElegir={guardarJinete} />
+        <PasoJinete t={t} topInset={topInset} evento={sel.evento} rol={destinoJinete?.rol} onElegir={guardarJinete} />
       )}
       {paso === 'yunta' && (
         <PasoYunta t={t} sel={sel} destino={destinoUnidad} onElegir={guardarCompaniero} />
@@ -1365,7 +1367,7 @@ function Chip({ t, label, tono }) {
 
 // ── Jinete ─────────────────────────────────────────────────────────
 
-function PasoJinete({ t, evento, onElegir, rol }) {
+function PasoJinete({ t, topInset, evento, onElegir, rol }) {
   // Mismo formulario para los dos: la A5 de domadores acepta los mismos tres
   // campos que la A4 (en OR en vez de AND) y devuelve el mismo shape, salvo que
   // no trae deuda — los domadores no pagan canon.
@@ -1376,6 +1378,13 @@ function PasoJinete({ t, evento, onElegir, rol }) {
   const [resultados, setResultados] = React.useState(null);
   const [buscando, setBuscando] = React.useState(false);
   const [error, setError] = React.useState(null);
+  // El jinete cuya cuota se está pagando, en un Modal por encima del alta. La
+  // inscripción no se pierde: al volver, la búsqueda se repite sola y el jinete
+  // reaparece —ya sin deuda— para poder elegirlo.
+  const [pagando, setPagando] = React.useState(null);
+  // El alta de un jinete nuevo. Sólo para jinetes: el alta de domadores no está
+  // en el contrato, y `POST /jinetes/alta` no sirve para ellos.
+  const [dandoAlta, setDandoAlta] = React.useState(false);
 
   // La A4 pide al menos uno de los tres y los combina con AND (LIKE %x%).
   const puedeBuscar = (!!nombre.trim() || !!apellido.trim() || !!documento.trim()) && !buscando;
@@ -1408,9 +1417,17 @@ function PasoJinete({ t, evento, onElegir, rol }) {
 
       {error && <View style={{ marginTop: 16 }}><ErrorCard t={t} texto={error} /></View>}
       {resultados && resultados.length === 0 && (
-        <Text style={{ fontFamily: F.body, fontSize: 13, color: t.textMute, marginTop: 18 }}>
-          No encontramos {esDomador ? 'domadores' : 'jinetes'} con esos datos.
-        </Text>
+        <>
+          <Text style={{ fontFamily: F.body, fontSize: 13, color: t.textMute, marginTop: 18 }}>
+            No encontramos {esDomador ? 'domadores' : 'jinetes'} con esos datos.
+          </Text>
+          {/* Que el jinete no exista es justo el momento de darlo de alta: el
+              socio ya buscó y sabe que no está. Para domadores no hay alta en
+              el contrato, así que ahí no se ofrece. */}
+          {!esDomador && (
+            <Boton t={t} label="Dar de alta un jinete" onPress={() => setDandoAlta(true)} style={{ marginTop: 16 }} />
+          )}
+        </>
       )}
 
       <View style={{ marginTop: 18, gap: 10 }}>
@@ -1425,14 +1442,59 @@ function PasoJinete({ t, evento, onElegir, rol }) {
               )}
               {j.tieneDeuda && (
                 // La deuda se evalúa a la fecha del evento, no a la de hoy.
-                <Text style={{ fontFamily: F.bodyMed, fontSize: 11.5, color: t.live, marginTop: 6 }}>
-                  Tiene la cuota impaga a la fecha del evento
-                </Text>
+                <>
+                  <Text style={{ fontFamily: F.bodyMed, fontSize: 11.5, color: t.live, marginTop: 6 }}>
+                    Tiene la cuota impaga a la fecha del evento
+                  </Text>
+                  {/* «Realizar Pago», con el mismo rótulo que la web, que es
+                      donde el expositor ya lo conoce. La tarjeta está
+                      deshabilitada, así que este botón es el único toque que la
+                      fila acepta: en lugar de elegirlo, se le paga. */}
+                  <TouchableOpacity
+                    onPress={() => setPagando(j.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Realizar Pago de ${nombreJinete(j)}`}
+                    style={{ marginTop: 12, paddingVertical: 10, borderRadius: 10, alignItems: 'center', borderWidth: 1, borderColor: t.accent }}
+                  >
+                    <Text style={{ fontFamily: F.bodyBold, fontSize: 13, color: t.accent }}>Realizar Pago</Text>
+                  </TouchableOpacity>
+                </>
               )}
             </Card>
           </TouchableOpacity>
         ))}
       </View>
+
+      {/* El alta del jinete, también por encima: al terminar, el contrato dice
+          que lo que sigue es pagarle, así que se encadena con la hoja de pago
+          sin devolver al socio al buscador. */}
+      <Modal visible={dandoAlta} animationType="slide" statusBarTranslucent onRequestClose={() => setDandoAlta(false)}>
+        <AltaJineteScreen
+          t={t}
+          topInset={topInset}
+          onBack={() => setDandoAlta(false)}
+          onCreado={(j) => { setDandoAlta(false); setPagando(j.id); }}
+        />
+      </Modal>
+
+      {/* Por encima del alta y no un paso más: el alta sigue armada atrás, con
+          el animal y las participaciones ya elegidas. */}
+      <Modal visible={pagando != null} animationType="slide" statusBarTranslucent onRequestClose={() => setPagando(null)}>
+        <PagoJineteScreen
+          t={t}
+          topInset={topInset}
+          jinete={pagando}
+          onBack={() => setPagando(null)}
+          // Acreditado: se repite la búsqueda —que es lo que vuelve a
+          // preguntarle al servidor si el jinete sigue con deuda; la app no lo
+          // decide por su cuenta, porque la deuda es a la fecha del evento y un
+          // pago anual arranca hoy, así que puede seguir impago— pero la hoja
+          // NO se cierra sola: son cientos de miles de pesos y cerrarla al
+          // acreditar dejaba al socio sin ver el comprobante. Cierra él, con
+          // «Listo», y atrás lo espera la lista ya al día.
+          onAcreditado={() => buscar()}
+        />
+      </Modal>
     </FormScroll>
   );
 }

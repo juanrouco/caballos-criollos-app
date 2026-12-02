@@ -315,3 +315,158 @@ export function textoVerificacion(status) {
   if (status === 503 || status === 500) return 'No pudimos verificar el carnet: el servicio no responde. Probá de nuevo en un rato.';
   return 'No pudimos verificar el carnet.';
 }
+
+// ── Pagos de jinetes ────────────────────────────────────────────────
+//
+// Las cuatro rutas de pagos traen `code` estable (docs/README.md §Pagos de
+// jinetes). Lo que hay que acertar acá no es la redacción sino **qué le queda
+// por hacer al socio**, porque los códigos se reparten en tres grupos que se
+// ven igual y se resuelven distinto:
+//
+//   · los que se arreglan reintentando (`pago_en_curso`, `mp_no_disponible`):
+//     el pago no se creó y volver a apretar sirve;
+//   · los que lo mandan a la web (`tiene_saldo_a_favor`): la app NO puede
+//     cobrar eso, porque el descuento del saldo lo hace la web. Decirle
+//     «probá de nuevo» acá lo deja en un loop;
+//   · los que son un no definitivo (`jinete_exento`, `evento_ya_pagado`): no
+//     hay nada que pagar, y un botón de reintentar sería mentirle.
+//
+// Por eso esto devuelve, como el carnet, el texto Y si se puede reintentar:
+// separarlos invita a poner el botón donde no va.
+//
+// `sin_precios` y `pagos_no_configurado` son del servidor, no del socio. No se
+// le nombran: no puede hacer nada con «no hay precios cargados en adminexpo»,
+// y la ACCC sí.
+const TEXTOS_PAGO = {
+  jinete_inexistente: { texto: 'No encontramos a este jinete, o no está validado.', reintentable: false },
+  jinete_exento: { texto: 'Este jinete no paga cuota.', reintentable: false },
+  tiene_saldo_a_favor: {
+    // El monto del saldo no se expone (el contrato sólo dice que existe), así
+    // que el texto no puede prometer cuánto le descuentan.
+    texto: 'Este jinete tiene saldo a favor, y el pago se hace desde caballoscriollos.com para que se lo descuenten.',
+    reintentable: false,
+  },
+  evento_ya_pagado: { texto: 'Este jinete ya tiene pago este evento.', reintentable: false },
+  evento_no_disponible: { texto: 'Este evento no tiene la inscripción abierta.', reintentable: false },
+  demasiados_pagos_pendientes: {
+    texto: 'Ya empezaste muchos pagos hoy y quedaron sin terminar. Probá de nuevo mañana, o terminá uno de los que dejaste empezados.',
+    reintentable: false,
+  },
+  pago_en_curso: { texto: 'Hay otro pago de este jinete en curso. Esperá unos segundos y probá de nuevo.', reintentable: true },
+  mp_no_disponible: { texto: 'Mercado Pago no responde y no se creó ningún pago. Probá de nuevo en un rato.', reintentable: true },
+  pagos_no_configurado: { texto: 'Los pagos no están disponibles en este momento. Probá más tarde.', reintentable: false },
+  sin_precios: { texto: 'Todavía no hay precios cargados para la cuota. Consultá con la Asociación.', reintentable: false },
+  pago_inexistente: { texto: 'No encontramos este pago.', reintentable: false },
+};
+
+// El `exento` del 409 dice por qué no paga. Son dos razones distintas y el
+// socio las entiende, así que se las decimos en vez del texto genérico.
+const EXENTO = {
+  socio: { texto: 'Este jinete es socio de la ACCC y no paga cuota.', reintentable: false },
+  bonificado: { texto: 'Este jinete está bonificado y no paga cuota.', reintentable: false },
+};
+
+const PAGO_GENERICO = 'No pudimos hacer el pago. Probá de nuevo en un rato.';
+
+export function errorPago(e) {
+  // El 409 `pago_no_pendiente` no es un error que se le muestre: el contrato
+  // dice que ese pago ya se acreditó (o se anuló) y que hay que consultarlo con
+  // `GET /pagos/{id}`. Quien llama lo resuelve mirando `e.id` antes de pedir un
+  // texto; si llega hasta acá, al menos no le decimos que falló algo.
+  if (e?.code === 'pago_no_pendiente') {
+    return { texto: 'Este pago ya se resolvió. Vamos a mostrarte en qué quedó.', reintentable: false };
+  }
+  if (e?.code === 'jinete_exento' && EXENTO[e?.exento]) return EXENTO[e.exento];
+  const t = TEXTOS_PAGO[e?.code];
+  if (t) return t;
+  // Los 403 de la cuenta valen igual acá: `usuario_solo_web` es, de hecho, el
+  // más probable de los dos en pagos.
+  const u = textoUsuario(e?.code);
+  if (u) return { texto: u, reintentable: false };
+  if (e?.code === 'entrada_invalida') {
+    return { texto: textoEntradaInvalida(e?.campo), reintentable: false };
+  }
+  if (e?.code === 'base_no_disponible' || e?.status >= 500) {
+    return { texto: 'El servicio no responde. Probá de nuevo en un rato.', reintentable: true };
+  }
+  // Sin `status` no hubo respuesta HTTP: es el fallo de red, cuyo `message` ya
+  // es el texto de la app («Sin conexión…»). Con `status` el `detail` lo
+  // escribió el backend para quien programa, así que no se muestra.
+  if (!e?.status && e?.message) return { texto: e.message, reintentable: true };
+  return { texto: PAGO_GENERICO, reintentable: true };
+}
+
+export const CODIGOS_PAGO = Object.keys(TEXTOS_PAGO);
+
+// ── Alta de un jinete ───────────────────────────────────────────────
+//
+// El 400 del alta no trae un `campo` sino `campos`: TODOS los que fallaron de
+// una. Eso no es un detalle de formato — es lo que deja marcar el formulario
+// entero en una vuelta, en lugar de mandar al socio a corregir de a uno con las
+// dos fotos subiendo cada vez.
+//
+// Los textos están escritos para el campo, no para un cartel: van abajo de cada
+// input. Por eso son cortos y no repiten el nombre del campo.
+const CAMPOS_ALTA_JINETE = {
+  nombre: 'Falta el nombre, o tiene algún carácter que no podemos guardar.',
+  apellido: 'Falta el apellido, o tiene algún carácter que no podemos guardar.',
+  telefono: 'Falta el teléfono, o tiene algún carácter que no podemos guardar.',
+  email: 'El correo no parece válido.',
+  domicilio: 'Falta el domicilio, o tiene algún carácter que no podemos guardar.',
+  // El contrato pide CUIT/CUIL, no DNI: once dígitos con verificador. Es el
+  // error más fácil de cometer del formulario, así que el texto lo dice.
+  documento: 'El CUIT/CUIL tiene que ser de 11 dígitos y con el verificador correcto.',
+  fecha_nacimiento: 'La fecha de nacimiento no es válida.',
+  socio: 'No pudimos registrar si es socio.',
+  bonificado: 'No pudimos registrar si está bonificado.',
+  observaciones: 'Las observaciones tienen algún carácter que no podemos guardar.',
+  dni_frente: 'La foto del frente del DNI no sirve: tiene que ser jpg, png o gif.',
+  dni_dorso: 'La foto del dorso del DNI no sirve: tiene que ser jpg, png o gif.',
+};
+
+export function textoCampoAltaJinete(campo) {
+  return CAMPOS_ALTA_JINETE[campo] || 'Este dato no es válido.';
+}
+
+const ALTA_JINETE_GENERICO = 'No pudimos dar de alta al jinete. Probá de nuevo en un rato.';
+
+// Devuelve `{texto, reintentable, campos}`. `campos` es el mapa campo→texto que
+// la pantalla pinta abajo de cada input; cuando está, el cartel de arriba sólo
+// dice que hay datos para corregir y no repite la lista.
+export function errorAltaJinete(e) {
+  if (e?.code === 'entrada_invalida') {
+    const lista = Array.isArray(e?.campos) && e.campos.length ? e.campos : (e?.campo ? [e.campo] : []);
+    const campos = {};
+    lista.forEach((c) => { campos[c] = textoCampoAltaJinete(c); });
+    return {
+      texto: lista.length === 1 ? textoCampoAltaJinete(lista[0]) : 'Hay datos para corregir.',
+      reintentable: false,
+      campos: lista.length ? campos : null,
+    };
+  }
+  // No es un error del socio: ese jinete existe y lo que sigue es pagarle. El
+  // texto es por si la pantalla no puede usar `e.jinete` (sin id no hay a dónde
+  // ir); cuando puede, no se muestra.
+  if (e?.code === 'jinete_existente') {
+    return { texto: 'Ya hay un jinete registrado con ese CUIT/CUIL.', reintentable: false, campos: null };
+  }
+  if (e?.code === 'imagen_muy_grande') {
+    return {
+      texto: 'Alguna de las fotos es muy grande. Tienen que pesar menos de 8 MB cada una.',
+      reintentable: false,
+      campos: null,
+    };
+  }
+  // `ocupado` es el lock de 5 segundos contra un alta simultánea con el mismo
+  // CUIT: reintentar es exactamente lo que corresponde.
+  if (e?.code === 'ocupado') {
+    return { texto: 'Hay otra alta en curso con ese CUIT/CUIL. Esperá unos segundos y probá de nuevo.', reintentable: true, campos: null };
+  }
+  const u = textoUsuario(e?.code);
+  if (u) return { texto: u, reintentable: false, campos: null };
+  if (e?.code === 'base_no_disponible' || e?.status >= 500) {
+    return { texto: 'El servicio no responde y no quedó nada anotado. Probá de nuevo en un rato.', reintentable: true, campos: null };
+  }
+  if (!e?.status && e?.message) return { texto: e.message, reintentable: true, campos: null };
+  return { texto: ALTA_JINETE_GENERICO, reintentable: true, campos: null };
+}

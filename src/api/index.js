@@ -25,6 +25,13 @@ export {
   mapEventoAlta, mapAlertas, mapAnimalAlta, mapOpciones, mapJinete, mapAltaCreada,
   mapYuntaCandidato, mapEquipo, mapEquipoCreado,
 } from './alta';
+export {
+  buscarJinetePago, fetchOpcionesPago, crearPago, fetchPago, esperarAcreditacion,
+  jinetesNoVigentes, jinetesVigentes, fetchPagos,
+  mapJinetePago, mapOpcionesPago, mapPagoCreado, mapPago, mapJinetesNoVigentes,
+  mapJinetesVigentes, mapPagos,
+} from './pagos';
+export { altaJinete, mapJineteCreado, cuitValido } from './jinetes';
 export { registerPushToken, bajaPushToken } from './push';
 export { enviarUso, USO_PATH } from './uso';
 export {

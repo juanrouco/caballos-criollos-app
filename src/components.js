@@ -44,6 +44,10 @@ export function Icon({ name, size = 20, color = '#000', stroke = 1.8 }) {
     // botón parecería cambiar de función en vez de cambiar de estado.
     case 'eye': return <Svg {...p}><Path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6z" /><Circle cx="12" cy="12" r="3" /></Svg>;
     case 'eyeOff': return <Svg {...p}><Path d="M3 3l18 18" /><Path d="M10.7 6.2A10.6 10.6 0 0 1 12 6c6.4 0 10 6 10 6a18.4 18.4 0 0 1-3.2 3.8" /><Path d="M6.7 8A18.4 18.4 0 0 0 2 12s3.6 6 10 6a10.3 10.3 0 0 0 4-.8" /><Path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></Svg>;
+    // Pagos: el billete apaisado con la moneda en el medio.
+    case 'pago': return <Svg {...p}><Rect x="2" y="6" width="20" height="12" rx="2" /><Circle cx="12" cy="12" r="2.5" /><Path d="M6 12h.01M18 12h.01" /></Svg>;
+    // Cámara: el cuerpo con la pestaña del visor y el lente.
+    case 'camera': return <Svg {...p}><Path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /><Circle cx="12" cy="12.5" r="3.5" /></Svg>;
     default: return null;
   }
 }

@@ -4,7 +4,12 @@ import { Keyboard, ScrollView } from 'react-native';
 
 jest.mock('../../src/api', () => {
   const alta = jest.requireActual('../../src/api/alta');
+  const jinetes = jest.requireActual('../../src/api/jinetes');
   return {
+    // El alta de un jinete nuevo se ofrece desde el buscador del paso 5.
+    altaJinete: jest.fn(),
+    mapJineteCreado: jinetes.mapJineteCreado,
+    cuitValido: jinetes.cuitValido,
     fetchEventosAlta: jest.fn(),
     buscarAnimalesAlta: jest.fn(),
     fetchOpcionesAlta: jest.fn(),
@@ -29,6 +34,18 @@ jest.mock('../../src/api', () => {
     mapJinete: alta.mapJinete,
     mapAltaCreada: alta.mapAltaCreada,
     animalAPayload: alta.animalAPayload,
+    // El alta monta PagoJineteScreen (el «Pagar la cuota» del jinete impago),
+    // que importa del mismo barrel: sin esto, abrirlo revienta con «no es una
+    // función». El flujo del pago se prueba en PagoJineteScreen.test.js.
+    buscarJinetePago: jest.fn(),
+    fetchOpcionesPago: jest.fn(),
+    crearPago: jest.fn(),
+    fetchPago: jest.fn(),
+    esperarAcreditacion: jest.fn(),
+    mapJinetePago: jest.requireActual('../../src/api/pagos').mapJinetePago,
+    mapOpcionesPago: jest.requireActual('../../src/api/pagos').mapOpcionesPago,
+    mapPagoCreado: jest.requireActual('../../src/api/pagos').mapPagoCreado,
+    mapPago: jest.requireActual('../../src/api/pagos').mapPago,
   };
 });
 
@@ -1297,6 +1314,56 @@ describe('AltaInscripcionScreen — jinete', () => {
     fireEvent.press(utils.getByText('Gómez Ana'));
     // No lo eligió: sigue en el buscador.
     expect(utils.getByLabelText('Apellido')).toBeTruthy();
+  });
+
+  test('pero se le puede pagar ahí mismo: «Realizar Pago», como en la web', async () => {
+    // La fila está deshabilitada, así que este botón es el único toque que
+    // acepta. El flujo del pago se prueba en PagoJineteScreen.test.js.
+    api.buscarJinetes.mockResolvedValue([
+      { id: 7, nombre: 'Ana', apellido: 'Gómez', documento: '123', tiene_deuda: true },
+    ]);
+    const utils = renderAlta();
+    await hastaJinete(utils);
+    fireEvent.changeText(utils.getByLabelText('Apellido'), 'Gómez');
+    fireEvent.press(utils.getByText('Buscar'));
+    expect(await utils.findByLabelText('Realizar Pago de Gómez Ana')).toBeTruthy();
+  });
+
+  test('si el jinete no existe, se lo puede dar de alta ahí mismo', async () => {
+    // Que no aparezca es justo cuando el socio sabe que hay que crearlo; el
+    // formulario está probado en AltaJineteScreen.test.js.
+    api.buscarJinetes.mockResolvedValue([]);
+    const utils = renderAlta();
+    await hastaJinete(utils);
+    fireEvent.changeText(utils.getByLabelText('Apellido'), 'Nadie');
+    fireEvent.press(utils.getByText('Buscar'));
+    await utils.findByText('No encontramos jinetes con esos datos.');
+    fireEvent.press(utils.getByText('Dar de alta un jinete'));
+    expect(await utils.findByText('Nuevo jinete')).toBeTruthy();
+  });
+
+  test('a los domadores no se les ofrece el alta: no está en el contrato', async () => {
+    api.buscarDomadores.mockResolvedValue([]);
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByLabelText('Rienda · Mayor'));
+    fireEvent.press(await utils.findByText('Elegir domador (opcional)'));
+    fireEvent.changeText(await utils.findByLabelText('Apellido'), 'Nadie');
+    fireEvent.press(utils.getByText('Buscar'));
+    await utils.findByText('No encontramos domadores con esos datos.');
+    expect(utils.queryByText('Dar de alta un jinete')).toBeNull();
+  });
+
+  test('un jinete sin deuda no ofrece pagar nada', async () => {
+    api.buscarJinetes.mockResolvedValue([
+      { id: 7, nombre: 'Ana', apellido: 'Gómez', documento: '123', tiene_deuda: false },
+    ]);
+    const utils = renderAlta();
+    await hastaJinete(utils);
+    fireEvent.changeText(utils.getByLabelText('Apellido'), 'Gómez');
+    fireEvent.press(utils.getByText('Buscar'));
+    await utils.findByText('Gómez Ana');
+    expect(utils.queryByText('Realizar Pago')).toBeNull();
   });
 });
 
