@@ -1,6 +1,6 @@
 import React from 'react';
-import { View, Text, ScrollView, TouchableOpacity } from 'react-native';
-import { Icon, Card, Field, Boton, F } from '../components';
+import { View, Text, TouchableOpacity } from 'react-native';
+import { Icon, Card, Field, Boton, FormScroll, F } from '../components';
 import { useAuth } from '../AuthContext';
 import { useMenu } from '../MenuContext';
 import { jinetesVigentes, mapJinetesVigentes } from '../api';
@@ -87,7 +87,7 @@ export default function JinetesVigentesScreen({ t, topInset, onBack }) {
           <Boton t={t} label="Ingresar" onPress={() => openSection('cuenta')} style={{ marginTop: 18 }} />
         </View>
       ) : (
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}>
           <Text style={{ fontFamily: F.body, fontSize: 13.5, color: t.textMute, lineHeight: 20, marginBottom: 18 }}>
             Todos los jinetes validados con la cuota al día. Es el padrón entero, no sólo los tuyos.
           </Text>
@@ -147,7 +147,7 @@ export default function JinetesVigentesScreen({ t, topInset, onBack }) {
               )}
             </>
           )}
-        </ScrollView>
+        </FormScroll>
       )}
     </View>
   );

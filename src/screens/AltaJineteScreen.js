@@ -1,7 +1,7 @@
 import React from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Image, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, Image, Alert, ActivityIndicator } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { Icon, Card, Field, Boton, F } from '../components';
+import { Icon, Card, Field, Boton, FormScroll, F } from '../components';
 import { withAlpha } from '../theme';
 import { useAuth } from '../AuthContext';
 import { useMenu } from '../MenuContext';
@@ -189,7 +189,7 @@ export default function AltaJineteScreen({ t, topInset, onBack, onCreado }) {
       ) : hecho ? (
         <PasoHecho t={t} jinete={hecho} onBack={onBack} />
       ) : (
-        <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 48 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 48 }}>
           <Text style={{ fontFamily: F.body, fontSize: 13.5, color: t.textMute, lineHeight: 20, marginBottom: 18 }}>
             Los mismos datos que pide la web. Después del alta vas a poder pagarle la cuota.
           </Text>
@@ -268,7 +268,7 @@ export default function AltaJineteScreen({ t, topInset, onBack, onCreado }) {
               Faltan datos: todo menos las observaciones es obligatorio, las dos fotos incluidas.
             </Text>
           )}
-        </ScrollView>
+        </FormScroll>
       )}
     </View>
   );

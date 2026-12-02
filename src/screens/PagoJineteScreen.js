@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, AppState, Linking, Modal } from 'react-native';
-import { Icon, Card, Divider, Field, Boton, F } from '../components';
+import { Icon, Card, Divider, Field, Boton, FormScroll, F } from '../components';
 import { withAlpha } from '../theme';
 import { useAuth } from '../AuthContext';
 import { useMenu } from '../MenuContext';
@@ -198,7 +198,7 @@ function PasoLista({ t, recarga, onElegir, onPorDocumento, onAlta }) {
   const faltan = datos ? datos.total - datos.jinetes.length : 0;
 
   return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}>
       <Text style={{ fontFamily: F.body, fontSize: 13.5, color: t.textMute, lineHeight: 20, marginBottom: 18 }}>
         Todos los jinetes validados con la cuota vencida. El pago queda a nombre de tu cuenta.
       </Text>
@@ -283,7 +283,7 @@ function PasoLista({ t, recarga, onElegir, onPorDocumento, onAlta }) {
           )}
         </>
       )}
-    </ScrollView>
+    </FormScroll>
   );
 }
 
@@ -322,7 +322,7 @@ function PasoBuscar({ t, onElegir, onAlta }) {
   };
 
   return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}>
       <Text style={{ fontFamily: F.body, fontSize: 13.5, color: t.textMute, lineHeight: 20, marginBottom: 18 }}>
         Podés pagarle a cualquier jinete validado, esté al día o no. El pago queda a nombre de tu cuenta.
       </Text>
@@ -364,7 +364,7 @@ function PasoBuscar({ t, onElegir, onAlta }) {
           </TouchableOpacity>
         ))}
       </View>
-    </ScrollView>
+    </FormScroll>
   );
 }
 
