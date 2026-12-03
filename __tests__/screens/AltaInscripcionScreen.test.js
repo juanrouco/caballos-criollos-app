@@ -1969,6 +1969,120 @@ describe('AltaInscripcionScreen — a cabestro no hay pruebas funcionales', () =
   });
 });
 
+// El Freno de Oro no admite castrados. El id 5 es global —el mismo en todos
+// los eventos—, así que el corte va por ahí y no por el nombre de la prueba.
+describe('AltaInscripcionScreen — al Freno de Oro no va un castrado', () => {
+  const AVISO = 'El Freno de Oro no admite animales castrados, así que no figura en la lista.';
+  const CON_FRENO = {
+    ...OPCIONES,
+    pruebas: [
+      ...OPCIONES.pruebas,
+      { prueba: { id: 5, nombre: 'Freno de Oro' }, modalidad: 'individual',
+        categorias: [{ id: 14, nombre: 'A', habilitada: true, cupo: 20, ocupacion: 3, lista_espera: false }] },
+    ],
+  };
+
+  // El mismo recorrido que `hastaParticipacion`, pero declarando al animal
+  // castrado. El sexo se elige en la búsqueda y es el que viaja al POST.
+  async function hastaParticipacionCastrado(utils) {
+    fireEvent.press(await utils.findByText('Expo Palermo 2026'));
+    fireEvent.changeText(await utils.findByLabelText('S.B.A.'), '123456');
+    fireEvent.press(utils.getByText('Castrado'));
+    fireEvent.press(utils.getByText('Buscar'));
+    fireEvent.press(await utils.findByText('LA ÑANDÚ'));
+    fireEvent.press(await utils.findByText('Montado'));
+    fireEvent.press(utils.getByText('Continuar'));
+    fireEvent.press(await utils.findByLabelText('Cabaña'));
+    fireEvent.press(await utils.findByText('LA ESTANCIA'));
+    fireEvent.changeText(utils.getByLabelText('Provincia'), 'Córdoba');
+    fireEvent.changeText(utils.getByLabelText('Localidad'), 'Jesús María');
+    fireEvent.press(utils.getByText('Continuar'));
+    return utils.findByText('Pruebas');
+  }
+
+  test('el Freno no se lista, y se explica por qué', async () => {
+    api.fetchOpcionesAlta.mockResolvedValue(CON_FRENO);
+    const utils = renderAlta();
+    await hastaParticipacionCastrado(utils);
+
+    expect(utils.queryByLabelText('Freno de Oro · A')).toBeNull();
+    expect(utils.getByText(AVISO)).toBeTruthy();
+  });
+
+  test('las demás pruebas del evento se siguen ofreciendo', async () => {
+    // El corte es de UNA prueba, no de la sección: lo que se va es el Freno.
+    api.fetchOpcionesAlta.mockResolvedValue(CON_FRENO);
+    const utils = renderAlta();
+    await hastaParticipacionCastrado(utils);
+
+    expect(utils.getByLabelText('Rienda · Mayor')).toBeTruthy();
+    expect(utils.getByLabelText('Paleteada · Mayor')).toBeTruthy();
+  });
+
+  test('a una hembra se le ofrece igual', async () => {
+    // El corte es por sexo: el evento y el animal son los mismos.
+    api.fetchOpcionesAlta.mockResolvedValue(CON_FRENO);
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    expect(utils.getByLabelText('Freno de Oro · A')).toBeTruthy();
+    expect(utils.queryByText(AVISO)).toBeNull();
+  });
+
+  test('si el evento no tiene Freno, no se avisa nada', async () => {
+    // No se escondió nada: no hay ausencia que explicar.
+    const utils = renderAlta();
+    await hastaParticipacionCastrado(utils);
+
+    expect(utils.getByLabelText('Rienda · Mayor')).toBeTruthy();
+    expect(utils.queryByText(AVISO)).toBeNull();
+  });
+
+  test('a cabestro no se repite el aviso del Freno', async () => {
+    // Ahí no se ofrece NINGUNA prueba y el aviso de cabestro ya dice por qué;
+    // sumarle el del Freno sería explicar dos veces la misma lista vacía.
+    api.fetchOpcionesAlta.mockResolvedValue(CON_FRENO);
+    const utils = renderAlta();
+    fireEvent.press(await utils.findByText('Expo Palermo 2026'));
+    fireEvent.changeText(await utils.findByLabelText('S.B.A.'), '123456');
+    fireEvent.press(utils.getByText('Castrado'));
+    fireEvent.press(utils.getByText('Buscar'));
+    fireEvent.press(await utils.findByText('LA ÑANDÚ'));
+    fireEvent.press(await utils.findByText('Cabestro'));
+    fireEvent.press(utils.getByText('Continuar'));
+    fireEvent.press(await utils.findByLabelText('Cabaña'));
+    fireEvent.press(await utils.findByText('LA ESTANCIA'));
+    fireEvent.changeText(utils.getByLabelText('Provincia'), 'Córdoba');
+    fireEvent.changeText(utils.getByLabelText('Localidad'), 'Jesús María');
+    fireEvent.press(utils.getByText('Continuar'));
+    await utils.findByText('Morfología');
+
+    expect(utils.queryByLabelText('Freno de Oro · A')).toBeNull();
+    expect(utils.queryByText(AVISO)).toBeNull();
+  });
+
+  test('cambiar el sexo a hembra lo vuelve a traer', async () => {
+    api.fetchOpcionesAlta.mockResolvedValue(CON_FRENO);
+    const utils = renderAlta();
+    await hastaParticipacionCastrado(utils);
+    expect(utils.queryByLabelText('Freno de Oro · A')).toBeNull();
+
+    // Los datos (cabaña, provincia, localidad) ya quedaron cargados: de vuelta
+    // sólo hay que volver a pasar las dos pantallas.
+    fireEvent.press(utils.getByLabelText('Volver')); // participación → datos
+    fireEvent.press(utils.getByLabelText('Volver')); // datos → animal
+    fireEvent.changeText(await utils.findByLabelText('S.B.A.'), '123456');
+    fireEvent.press(utils.getByText('Hembra'));
+    fireEvent.press(utils.getByText('Buscar'));
+    fireEvent.press(await utils.findByText('LA ÑANDÚ'));
+    fireEvent.press(await utils.findByText('Montado'));
+    fireEvent.press(utils.getByText('Continuar'));
+    fireEvent.press(await utils.findByText('Continuar'));
+
+    expect(await utils.findByLabelText('Freno de Oro · A')).toBeTruthy();
+  });
+});
+
 // La `unidad` de A3: lo que OTRAS inscripciones vivas del evento ya declararon
 // para este animal en esa categoría. Llega como sugerencia editable, así que la
 // pantalla la deja elegida y el selector se sigue abriendo igual.

@@ -46,6 +46,19 @@ const TITULOS = {
 
 const SEXOS = [{ v: 1, label: 'Macho' }, { v: 2, label: 'Hembra' }, { v: 0, label: 'Castrado' }];
 
+// El Freno de Oro en el catálogo de pruebas. Su id es GLOBAL —el mismo en
+// todos los eventos, a diferencia del de las categorías, que es por evento—,
+// así que el corte va por id y no por el nombre. Verificado contra cdev: 1
+// F.Z.B., 2 Rodeos, 3 Corral de aparte, 4 R.J. Dowdall, 5 Freno de Oro, 6
+// Aparte Campero, y los mismos números en todos los eventos abiertos.
+//
+// La Copa Incentivo de Oro cae adentro del corte, y es a propósito (decisión
+// del usuario, 2026-12-03): comparte este id con el Freno porque es una
+// categoría suya. Los RESULTADOS las informan separadas, partiendo la prueba
+// por el nombre de la categoría («contiene Incentivo» ⇒ Copa Incentivo), pero
+// A3 las manda como una sola prueba y acá se tratan como una sola.
+const FRENO_DE_ORO = 5;
+
 // El S.B.A. se valida con la MISMA expresión que la API: `/^[1-9]\d*/`
 // (LecturasAltaHandler::enteroPositivo, #240). O sea dígitos, sin signo, sin
 // espacios y **sin ceros a la izquierda** — «0123» no vale, aunque parezca un
@@ -997,7 +1010,21 @@ function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onParchear, onSegu
   // presentación ya limpia `sel.pruebas` (ver PasoAnimal), así que acá no
   // queda ninguna elegida de antes.
   const cabestro = sel.presentacion === 'C';
-  const pruebas = cabestro ? [] : opciones.pruebas;
+
+  // Al Freno de Oro no va un castrado. El corte lo hace la app por la misma
+  // razón que el de cabestro, y encima agravada: `PruebasEventoPorEvento`
+  // filtra con `if ($Sexo)`, y en PHP el 0 del castrado es falso, así que con
+  // sexo 0 el WHERE del sexo NO se aplica y vienen TODAS las categorías.
+  // Cambiar el sexo ya limpia `sel.pruebas` (ver PasoAnimal), así que acá no
+  // queda ninguna elegida de antes.
+  const castrado = sel.sexo === 0;
+  const sinFreno = castrado ? opciones.pruebas.filter((p) => p.id !== FRENO_DE_ORO) : opciones.pruebas;
+  const pruebas = cabestro ? [] : sinFreno;
+
+  // Sólo hay ausencia que explicar si el evento traía el Freno. Y no se dice
+  // nada cuando el animal va a cabestro: ahí no se ofrece ninguna prueba, y el
+  // aviso de cabestro ya explica por qué está vacía toda la sección.
+  const frenoEscondido = castrado && !cabestro && opciones.pruebas.some((p) => p.id === FRENO_DE_ORO);
 
   // Cómo nombrar una prueba en los avisos: con la categoría cuando hay varias
   // elegidas de la misma prueba, porque si no no se sabe a cuál le falta algo.
@@ -1067,6 +1094,11 @@ function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onParchear, onSegu
       {cabestro && opciones.pruebas.length > 0 && (
         <Text style={{ fontFamily: F.body, fontSize: 12.5, color: t.textDim, marginHorizontal: 20, lineHeight: 18 }}>
           Las pruebas funcionales son todas montadas, y este animal va a cabestro. Para inscribirlo a alguna, cambiá la presentación a Montado.
+        </Text>
+      )}
+      {frenoEscondido && (
+        <Text style={{ fontFamily: F.body, fontSize: 12.5, color: t.textDim, marginHorizontal: 20, lineHeight: 18 }}>
+          El Freno de Oro no admite animales castrados, así que no figura en la lista.
         </Text>
       )}
       <View style={{ marginHorizontal: 20, gap: 14 }}>
