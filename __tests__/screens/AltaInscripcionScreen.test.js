@@ -1907,68 +1907,6 @@ describe('AltaInscripcionScreen — volver y cambiar el animal', () => {
   });
 });
 
-// Toda prueba funcional es montada, así que a cabestro no se ofrece ninguna.
-// El corte lo hace la app: A3 arma las pruebas por sexo y manda las mismas con
-// cualquier presentación.
-describe('AltaInscripcionScreen — a cabestro no hay pruebas funcionales', () => {
-  const AVISO = 'Las pruebas funcionales son todas montadas, y este animal va a cabestro. '
-    + 'Para inscribirlo a alguna, cambiá la presentación a Montado.';
-
-  async function hastaParticipacionCabestro(utils) {
-    fireEvent.press(await utils.findByText('Expo Palermo 2026'));
-    fireEvent.changeText(await utils.findByLabelText('S.B.A.'), '123456');
-    fireEvent.press(utils.getByText('Hembra'));
-    fireEvent.press(utils.getByText('Buscar'));
-    fireEvent.press(await utils.findByText('LA ÑANDÚ'));
-    fireEvent.press(await utils.findByText('Cabestro'));
-    fireEvent.press(utils.getByText('Continuar'));
-    fireEvent.press(await utils.findByLabelText('Cabaña'));
-    fireEvent.press(await utils.findByText('LA ESTANCIA'));
-    fireEvent.changeText(utils.getByLabelText('Provincia'), 'Córdoba');
-    fireEvent.changeText(utils.getByLabelText('Localidad'), 'Jesús María');
-    fireEvent.press(utils.getByText('Continuar'));
-    return utils.findByText('Morfología');
-  }
-
-  test('las pruebas que trae el evento no se listan, y se explica por qué', async () => {
-    const utils = renderAlta();
-    await hastaParticipacionCabestro(utils);
-
-    // Las dos que A3 devuelve igual para este animal.
-    expect(utils.queryByLabelText('Rienda · Mayor')).toBeNull();
-    expect(utils.queryByLabelText('Paleteada · Mayor')).toBeNull();
-    expect(utils.getByText(AVISO)).toBeTruthy();
-  });
-
-  test('montado las vuelve a ofrecer', async () => {
-    // El corte es por presentación: el animal y el evento son los mismos.
-    const utils = renderAlta();
-    await hastaParticipacion(utils);
-
-    expect(utils.getByLabelText('Rienda · Mayor')).toBeTruthy();
-    expect(utils.queryByText(AVISO)).toBeNull();
-  });
-
-  test('morfología se sigue ofreciendo', async () => {
-    // El cabestro no se queda sin nada que elegir: lo suyo es la morfología.
-    const utils = renderAlta();
-    await hastaParticipacionCabestro(utils);
-    fireEvent.press(utils.getByText('No participa'));
-
-    expect(await utils.findByText('Participa — Potrancas')).toBeTruthy();
-  });
-
-  test('si el evento tampoco tiene pruebas, no queda ni el rótulo ni el aviso', async () => {
-    // Nada que explicar: no se las escondió la presentación.
-    api.fetchOpcionesAlta.mockResolvedValue({ ...OPCIONES, pruebas: [] });
-    const utils = renderAlta();
-    await hastaParticipacionCabestro(utils);
-
-    expect(utils.queryByText('Pruebas')).toBeNull();
-    expect(utils.queryByText(AVISO)).toBeNull();
-  });
-});
-
 // El Freno de Oro no admite castrados. El id 5 es global —el mismo en todos
 // los eventos—, así que el corte va por ahí y no por el nombre de la prueba.
 describe('AltaInscripcionScreen — al Freno de Oro no va un castrado', () => {
@@ -2035,29 +1973,6 @@ describe('AltaInscripcionScreen — al Freno de Oro no va un castrado', () => {
     await hastaParticipacionCastrado(utils);
 
     expect(utils.getByLabelText('Rienda · Mayor')).toBeTruthy();
-    expect(utils.queryByText(AVISO)).toBeNull();
-  });
-
-  test('a cabestro no se repite el aviso del Freno', async () => {
-    // Ahí no se ofrece NINGUNA prueba y el aviso de cabestro ya dice por qué;
-    // sumarle el del Freno sería explicar dos veces la misma lista vacía.
-    api.fetchOpcionesAlta.mockResolvedValue(CON_FRENO);
-    const utils = renderAlta();
-    fireEvent.press(await utils.findByText('Expo Palermo 2026'));
-    fireEvent.changeText(await utils.findByLabelText('S.B.A.'), '123456');
-    fireEvent.press(utils.getByText('Castrado'));
-    fireEvent.press(utils.getByText('Buscar'));
-    fireEvent.press(await utils.findByText('LA ÑANDÚ'));
-    fireEvent.press(await utils.findByText('Cabestro'));
-    fireEvent.press(utils.getByText('Continuar'));
-    fireEvent.press(await utils.findByLabelText('Cabaña'));
-    fireEvent.press(await utils.findByText('LA ESTANCIA'));
-    fireEvent.changeText(utils.getByLabelText('Provincia'), 'Córdoba');
-    fireEvent.changeText(utils.getByLabelText('Localidad'), 'Jesús María');
-    fireEvent.press(utils.getByText('Continuar'));
-    await utils.findByText('Morfología');
-
-    expect(utils.queryByLabelText('Freno de Oro · A')).toBeNull();
     expect(utils.queryByText(AVISO)).toBeNull();
   });
 
