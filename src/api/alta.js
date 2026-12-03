@@ -115,6 +115,33 @@ export function fetchOpcionesAlta(evento, { animal, sexo, presentacion }) {
   });
 }
 
+// La yunta o el equipo que OTROS ya declararon para este animal en esa prueba y
+// categoría, para preseleccionarlo en el alta. Viene sólo en las categorías de
+// yunta y equipo; en las individuales la clave no está.
+//
+// ⚠️ Es una SUGERENCIA EDITABLE, no un dato confirmado: entre esta lectura y el
+// POST la otra inscripción puede cambiar o darse de baja, y el POST valida todo
+// de nuevo. La pantalla tiene que dejar cambiarla.
+//
+// `equipo` null CON `companeros` no es una yunta: es una declarante que guardó
+// el equipo sin id (sólo el nombre en su fila), y ahí el equipo lo elige el
+// socio a mano. Quién mira el `modalidad` de la prueba para distinguirlos es la
+// pantalla; acá se devuelve tal cual viene.
+//
+// El `nombre` del equipo lo escribió otro socio: se muestra como texto.
+export function mapUnidad(u) {
+  if (!u || typeof u !== 'object') return null;
+  // `sexo` es el de la inscripción declarante, y es el único lugar de donde
+  // sacarlo para un extranjero (IdExtr admite macho y hembra): sin él
+  // `companieroAPayload` no puede armar el payload.
+  const companeros = (Array.isArray(u.companeros) ? u.companeros : [])
+    .filter((c) => c && c.id)
+    .map((c) => ({ id: c.id, nombre: texto(c.nombre), sba: c.sba || null, rp: c.rp || null, sexo: c.sexo }));
+  const equipo = u.equipo && u.equipo.id ? { id: u.equipo.id, nombre: texto(u.equipo.nombre) } : null;
+  if (!equipo && companeros.length === 0) return null;
+  return { equipo, companeros };
+}
+
 function mapCategoria(c) {
   return {
     id: c.id,
@@ -129,6 +156,9 @@ function mapCategoria(c) {
     ocupacion: c.ocupacion ?? null,
     // La prueba 5 (Freno de Oro) es lista de espera y no bloquea por cupo.
     listaEspera: !!c.lista_espera,
+    // Sólo en yunta y equipo, y null es lo normal (nadie lo declaró, las
+    // declarantes discrepan, o quien pide no es el dueño del animal).
+    unidad: mapUnidad(c.unidad),
   };
 }
 

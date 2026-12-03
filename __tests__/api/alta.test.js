@@ -100,6 +100,69 @@ describe('mappers del alta', () => {
     expect(o.pruebas[1].categorias[0].listaEspera).toBe(true);
   });
 
+  // `unidad`: la yunta o el equipo que ya declararon otros para este animal.
+  // Viene sólo en las categorías de yunta y equipo.
+  const conUnidad = (modalidad, unidad) => mapOpciones({
+    pruebas: [{ prueba: { id: 2, nombre: 'Rodeos' }, modalidad,
+      categorias: [{ id: 1, nombre: 'A', habilitada: true, unidad }] }],
+  }).pruebas[0].categorias[0].unidad;
+
+  test('mapOpciones trae la unidad ya declarada de una yunta', () => {
+    expect(conUnidad('yunta', {
+      equipo: null,
+      companeros: [{ id: 'exis:9061001', nombre: 'LA DECLARANTE', sba: '9061001', rp: 'QA1', sexo: 2 }],
+    })).toEqual({
+      equipo: null,
+      companeros: [{ id: 'exis:9061001', nombre: 'LA DECLARANTE', sba: '9061001', rp: 'QA1', sexo: 2 }],
+    });
+  });
+
+  test('mapOpciones trae el equipo ya declarado con sus compañeros', () => {
+    expect(conUnidad('equipo', {
+      equipo: { id: 812, nombre: 'LOS ÑANDÚES' },
+      companeros: [
+        { id: 'pdre:1', nombre: 'EL PRIMERO', sba: '1', rp: null, sexo: 1 },
+        { id: 'extr:6703', nombre: 'EL EXTRANJERO', sexo: 2 },
+      ],
+    })).toEqual({
+      equipo: { id: 812, nombre: 'LOS ÑANDÚES' },
+      companeros: [
+        { id: 'pdre:1', nombre: 'EL PRIMERO', sba: '1', rp: null, sexo: 1 },
+        // El `sexo` es el de la inscripción declarante, y para un extranjero es
+        // el único lugar de donde sacarlo: IdExtr admite macho y hembra, así que
+        // sin esto el POST daría 400 por tabla y sexo incoherentes (#126).
+        { id: 'extr:6703', nombre: 'EL EXTRANJERO', sba: null, rp: null, sexo: 2 },
+      ],
+    });
+  });
+
+  test('sin unidad, con unidad vacía o con un equipo sin id queda null', () => {
+    // Las individuales no traen la clave, y `null` es lo normal también en las
+    // de yunta y equipo: nadie lo declaró, las declarantes discrepan, o quien
+    // pide no es el dueño del animal.
+    expect(conUnidad('individual', undefined)).toBeNull();
+    expect(conUnidad('yunta', null)).toBeNull();
+    expect(conUnidad('yunta', { equipo: null, companeros: [] })).toBeNull();
+    // Un compañero sin id no sirve para armar el payload del POST.
+    expect(conUnidad('yunta', { equipo: null, companeros: [{ nombre: 'SIN ID' }] })).toBeNull();
+    // `equipo` sin id: la declarante lo guardó sólo con el nombre. Como equipo
+    // no se puede elegir, así que no viaja ninguno.
+    expect(conUnidad('equipo', { equipo: { nombre: 'SIN ID' }, companeros: [] })).toBeNull();
+  });
+
+  test('un equipo sin id con compañeros deja los compañeros y el equipo en null', () => {
+    // No es una yunta: es una declarante con el equipo sin id, y la pantalla
+    // tiene que hacer elegir el equipo a mano. Quién los distingue es la
+    // `modalidad` de la prueba, no esto.
+    expect(conUnidad('equipo', {
+      equipo: null,
+      companeros: [{ id: 'pdre:1', nombre: 'EL PRIMERO', sba: '1', rp: '1', sexo: 1 }],
+    })).toEqual({
+      equipo: null,
+      companeros: [{ id: 'pdre:1', nombre: 'EL PRIMERO', sba: '1', rp: '1', sexo: 1 }],
+    });
+  });
+
   test('mapJinete marca la deuda, que se evalúa a la fecha del evento', () => {
     expect(mapJinete({ id: 7, nombre: 'Ana', apellido: 'Gómez', documento: '123', tiene_deuda: true }))
       .toEqual({ id: 7, nombre: 'Ana', apellido: 'Gómez', documento: '123', tieneDeuda: true });

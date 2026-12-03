@@ -1904,3 +1904,194 @@ describe('AltaInscripcionScreen — volver y cambiar el animal', () => {
     expect(utils.getByText('Falta el jinete de Rienda.')).toBeTruthy();
   });
 });
+
+// La `unidad` de A3: lo que OTRAS inscripciones vivas del evento ya declararon
+// para este animal en esa categoría. Llega como sugerencia editable, así que la
+// pantalla la deja elegida y el selector se sigue abriendo igual.
+describe('AltaInscripcionScreen — la yunta y el equipo ya declarados', () => {
+  // El caso de todos los días: la Yegua ya se inscribió declarando a este
+  // animal de compañero, y ahora se inscribe él.
+  const DECLARANTE = { id: 'exis:9061001', nombre: 'LA DECLARANTE', sba: '9061001', rp: 'QA1', sexo: 2 };
+  const AVISO = 'Ya lo declaró otra inscripción de este evento. Podés cambiarlo.';
+
+  const conYunta = (unidad) => ({
+    ...OPCIONES,
+    morfologia: { categoria: null, habilitada: false },
+    tipo_aptitud: { categoria: null, habilitada: false },
+    pruebas: [{ prueba: { id: 2, nombre: 'Paleteada' }, modalidad: 'yunta',
+      categorias: [{ id: 7, nombre: 'Mayor', habilitada: true, cupo: 20, ocupacion: 1, lista_espera: false, unidad }] }],
+  });
+
+  const conEquipo = (unidad) => ({
+    ...OPCIONES,
+    morfologia: { categoria: null, habilitada: false },
+    tipo_aptitud: { categoria: null, habilitada: false },
+    pruebas: [{ prueba: { id: 6, nombre: 'Aparte Campero' }, modalidad: 'equipo',
+      categorias: [{ id: 9, nombre: 'Mayor', habilitada: true, cupo: 20, ocupacion: 2, lista_espera: false, unidad }] }],
+  });
+
+  test('la yunta ya declarada viene elegida, sin buscar el S.B.A.', async () => {
+    api.fetchOpcionesAlta.mockResolvedValue(conYunta({ equipo: null, companeros: [DECLARANTE] }));
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByLabelText('Paleteada · Mayor'));
+
+    expect(await utils.findByText('LA DECLARANTE')).toBeTruthy();
+    expect(utils.getByText(AVISO)).toBeTruthy();
+    // Ya no falta el compañero: sólo el jinete, que la unidad no trae.
+    expect(utils.getByText('Falta el jinete de Paleteada.')).toBeTruthy();
+    // Y no hizo falta buscar a nadie.
+    expect(api.buscarYuntaCandidatos).not.toHaveBeenCalled();
+  });
+
+  test('el compañero preseleccionado viaja con su tabla y su sexo', async () => {
+    // Un extranjero: IdExtr admite macho y hembra, así que el `sexo` de la
+    // unidad es el único lugar de donde sacarlo (#126).
+    api.fetchOpcionesAlta.mockResolvedValue(conYunta({
+      equipo: null,
+      companeros: [{ id: 'extr:6703', nombre: 'EL EXTRANJERO', sba: '88', rp: '8', sexo: 2 }],
+    }));
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByLabelText('Paleteada · Mayor'));
+    await utils.findByText('EL EXTRANJERO');
+    await ponerJinete(utils);
+    fireEvent.press(await utils.findByText('Continuar'));
+    fireEvent.press(await utils.findByText('Confirmar inscripción'));
+
+    expect(api.crearInscripcion.mock.calls[0][0].pruebas[0]).toMatchObject({
+      prueba: 2, categoria: 7, yunta: { tabla: 'IdExtr', id: 6703, sexo: 2 }, yunta2: null,
+    });
+  });
+
+  test('lo preseleccionado se puede cambiar', async () => {
+    // Es una sugerencia, no un dato confirmado: el selector se sigue abriendo
+    // y lo que elija el socio reemplaza lo que vino.
+    api.fetchOpcionesAlta.mockResolvedValue(conYunta({ equipo: null, companeros: [DECLARANTE] }));
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByLabelText('Paleteada · Mayor'));
+    await utils.findByText('LA DECLARANTE');
+
+    fireEvent.press(utils.getByLabelText('Elegir compañero de yunta'));
+    // El paso dice con quién va ahora, para saber qué se está reemplazando.
+    expect(await utils.findByText(/Ahora va con/)).toBeTruthy();
+    fireEvent.changeText(utils.getByLabelText('S.B.A. del compañero'), '99');
+    fireEvent.press(utils.getByText('Macho'));
+    fireEvent.press(utils.getByText('Buscar'));
+    fireEvent.press(await utils.findByText('EL COMPAÑERO'));
+
+    expect(await utils.findByText('EL COMPAÑERO')).toBeTruthy();
+    expect(utils.queryByText('LA DECLARANTE')).toBeNull();
+    // Lo eligió el socio: el aviso de que lo declaró otro ya no corresponde.
+    expect(utils.queryByText(AVISO)).toBeNull();
+  });
+
+  test('el equipo ya declarado viene elegido, con el trío del padrón', async () => {
+    // La unidad trae {id, nombre}; el trío y el jinete salen de A7 (J-3).
+    api.fetchOpcionesAlta.mockResolvedValue(conEquipo({
+      equipo: { id: 9059040, nombre: 'EL TRÍO' },
+      companeros: [{ id: 'pdre:1', nombre: 'EL PRIMERO', sba: '1', rp: '1', sexo: 1 }],
+    }));
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByLabelText('Aparte Campero · Mayor'));
+
+    expect(await utils.findByText(/EL PRIMERO · LA SEGUNDA — jinete Gómez Ana/)).toBeTruthy();
+    expect(utils.getByText('EL TRÍO')).toBeTruthy();
+    expect(utils.getByText(AVISO)).toBeTruthy();
+    expect(utils.queryByText(/^Falta /)).toBeNull();
+    expect(api.fetchEquipos).toHaveBeenCalledWith(
+      expect.objectContaining({ animal: 'exis:9059010', evento: 9059001, prueba: 6, categoria: 9 }),
+    );
+  });
+
+  test('el equipo preseleccionado viaja completo', async () => {
+    api.fetchOpcionesAlta.mockResolvedValue(conEquipo({
+      equipo: { id: 9059040, nombre: 'EL TRÍO' }, companeros: [],
+    }));
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByLabelText('Aparte Campero · Mayor'));
+    await utils.findByText(/EL PRIMERO · LA SEGUNDA/);
+    fireEvent.press(await utils.findByText('Continuar'));
+    fireEvent.press(await utils.findByText('Confirmar inscripción'));
+
+    expect(api.crearInscripcion.mock.calls[0][0].pruebas[0]).toEqual({
+      prueba: 6, categoria: 9, jinete: 31, domador: null,
+      yunta: { tabla: 'IdPdre', id: 1, sexo: 1 },
+      yunta2: { tabla: 'IdExis', id: 2, sexo: 2 },
+      equipo: 9059040,
+    });
+  });
+
+  test('el equipo preseleccionado queda marcado en la lista, y se puede cambiar', async () => {
+    api.fetchEquipos.mockResolvedValue([EQUIPO, { ...EQUIPO, id: 9059050, nombre: 'EL OTRO' }]);
+    api.fetchOpcionesAlta.mockResolvedValue(conEquipo({
+      equipo: { id: 9059040, nombre: 'EL TRÍO' }, companeros: [],
+    }));
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByLabelText('Aparte Campero · Mayor'));
+    await utils.findByText(/EL PRIMERO · LA SEGUNDA/);
+
+    fireEvent.press(utils.getByLabelText('Elegir equipo'));
+    expect(await utils.findByText('Elegido')).toBeTruthy();
+    fireEvent.press(utils.getByText('EL OTRO'));
+
+    expect(await utils.findByText('EL OTRO')).toBeTruthy();
+    expect(utils.queryByText(AVISO)).toBeNull();
+  });
+
+  test('un equipo declarado sin id lo elige el socio a mano', async () => {
+    // `equipo: null` CON compañeros en una prueba de equipo: la declarante lo
+    // guardó sólo con el nombre. No es una yunta — sin id no hay equipo que
+    // elegir, y el trío sale del padrón.
+    api.fetchOpcionesAlta.mockResolvedValue(conEquipo({
+      equipo: null,
+      companeros: [{ id: 'pdre:1', nombre: 'EL PRIMERO', sba: '1', rp: '1', sexo: 1 }],
+    }));
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByLabelText('Aparte Campero · Mayor'));
+
+    expect(await utils.findByText('Elegir equipo')).toBeTruthy();
+    expect(utils.getByText('Falta el equipo de Aparte Campero.')).toBeTruthy();
+    expect(utils.queryByText('EL PRIMERO')).toBeNull();
+    // Nada se pidió solo: A7 se consulta al abrir el paso, como siempre.
+    expect(api.fetchEquipos).not.toHaveBeenCalled();
+  });
+
+  test('un equipo declarado que ya no se puede elegir no queda elegido', async () => {
+    // Entre la lectura de las opciones y esto, el equipo pudo quedar bloqueado
+    // o con un jinete con deuda. La pantalla se comporta como si no hubiera
+    // sugerencia: el socio elige.
+    api.fetchEquipos.mockResolvedValue([{ ...EQUIPO, bloqueado: true, bloqueado_por: 'EL PRIMERO' }]);
+    api.fetchOpcionesAlta.mockResolvedValue(conEquipo({
+      equipo: { id: 9059040, nombre: 'EL TRÍO' }, companeros: [],
+    }));
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByLabelText('Aparte Campero · Mayor'));
+
+    expect(await utils.findByText('Falta el equipo de Aparte Campero.')).toBeTruthy();
+    expect(utils.getByText('Elegir equipo')).toBeTruthy();
+  });
+
+  test('sin unidad la pantalla se comporta como siempre', async () => {
+    // `null` es lo normal: nadie lo declaró, las declarantes discrepan, o quien
+    // pide no es el dueño. Y una API vieja no manda la clave.
+    for (const unidad of [null, undefined]) {
+      api.fetchEquipos.mockClear();
+      api.fetchOpcionesAlta.mockResolvedValue(conYunta(unidad));
+      const utils = renderAlta();
+      await hastaParticipacion(utils);
+      fireEvent.press(utils.getByLabelText('Paleteada · Mayor'));
+
+      expect(await utils.findByText('Elegir compañero de yunta')).toBeTruthy();
+      expect(utils.getByText('Falta el compañero de Paleteada.')).toBeTruthy();
+      expect(api.fetchEquipos).not.toHaveBeenCalled();
+      utils.unmount();
+    }
+  });
+});

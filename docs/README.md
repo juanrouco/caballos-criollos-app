@@ -2214,9 +2214,36 @@ A2. Parámetros: `sba` y/o `rp` (al menos uno), `sexo` 0/1/2, `evento` (opcional
 
 #### `GET /inscripciones/eventos/{id}/opciones`
 
-A3. Parámetros: `animal`, `sexo` 0/1/2, `presentacion` C/M. Devuelve `{morfologia: {categoria: {id, nombre} | null, habilitada}, tipo_aptitud: {…}, pruebas: [{prueba: {id, nombre}, modalidad: individual | yunta | equipo, categorias: [{id, nombre, propia, habilitada, cupo, ocupacion, lista_espera}]}]}`: lo que paso5 ofrece para ese animal. No reemplaza al POST: «habilitada» acá y un `422` después pueden coexistir (otoño, concurrencia del cupo).
+A3. Parámetros: `animal`, `sexo` 0/1/2, `presentacion` C/M. Devuelve `{morfologia: {categoria: {id, nombre} | null, habilitada}, tipo_aptitud: {…}, pruebas: [{prueba: {id, nombre}, modalidad: individual | yunta | equipo, categorias: [{id, nombre, propia, habilitada, cupo, ocupacion, lista_espera, unidad}]}]}` (`unidad` sólo en yunta y equipo; ver abajo): lo que paso5 ofrece para ese animal. No reemplaza al POST: «habilitada» acá y un `422` después pueden coexistir (otoño, concurrencia del cupo).
 
 `propia` dice si esa categoría tiene su propio SI/NO: las `true` de una misma prueba se acumulan, las `false` se reemplazan entre sí (una sola común por prueba). Lo calcula la misma función que el POST usa para el `422` `PruebaCategoriaUnica`, con el evento de la consulta, así que **es el único lugar de donde sacar el dato**: la regla tiene cuatro cláusulas y una depende del evento, por lo que no se puede replicar en la app.
+
+`unidad` (`docs/plan-unidad-preseleccion.md`): **solo en las categorías de yunta y equipo** (las individuales no llevan la clave). Es la yunta o el
+equipo que ya declararon otros para este animal, para **preseleccionar** en el alta, como paso5 en la web:
+
+```json
+"unidad": {"equipo": {"id": 812, "nombre": "Los Ñandúes"},
+           "companeros": [{"id": "exis:2345", "nombre": "…", "sba": "…", "rp": "…", "sexo": 2}]}
+```
+
+- Sale de las inscripciones **vivas** del evento que nombran a este animal en esa prueba y categoría, por número **y** tabla (#153; la web vincula
+  solo por número). En yunta, `equipo` es `null` y el compañero es el animal declarante. En equipo, `equipo` es el de las declarantes y
+  `companeros` sus animales, sin este y sin repetir.
+- `equipo: null` **con** `companeros` = la declarante tiene el equipo sin id (solo el nombre en su fila): **la app elige el equipo a mano**.
+  Un compañero que resulta ser el mismo animal pedido (nombrado por un id anterior a una unificación) no sale.
+- `sexo` es el de la **inscripción** declarante (un extranjero no lo tiene en su tabla). `id` es el del animal superviviente (`pdre:N`, `exis:N`,
+  `extr:N`), y `nombre`, `sba` y `rp` salen de su ficha. Nada del expositor declarante: ni id de inscripción, ni usuario, ni cabaña.
+- **`null`** (lo normal): nadie declaró a este animal en esa categoría, las declarantes **discrepan** (dos equipos distintos, o dos animales
+  distintos en una yunta: no se elige), o quien pide **no es el dueño** del animal.
+- **Solo para el dueño**, con la regla del alta (`PreparacionAlta::EsPropietario`: un propietario vinculado a la cuenta con el número del `PROP`
+  del animal) y además con el `PROP` **no vacío** (security A-1: con el `PROP` y el número del propietario los dos vacíos, la regla del alta da
+  verdadero). Un no-dueño recibe las mismas opciones con `unidad: null`, no un 403.
+- Las cuentas **sin pertenencia** de esa regla (`PreparacionAlta::$UsuariosSinPertenencia`: 2432, 2891, 3140, 3585, 5460, 6016, 6052 y 6441, que
+  inscriben por terceros) ven la unidad de **cualquier** animal (security N-1). Las cuentas 1278 y 1610 no llegan acá: la API les da `403`
+  `usuario_solo_web` antes.
+- **Para la app** (security N-2 y N-3): la unidad es una **sugerencia editable**, no un dato confirmado (otra inscripción puede cambiarla o darse
+  de baja antes del alta, y el `POST` valida todo de nuevo), y el `nombre` del equipo se muestra **como texto** (lo escribió otro socio).
+- Con `unidad`, la respuesta depende de quién pide: el `200` sale con `Cache-Control: private, no-store`.
 
 #### `GET /jinetes`
 

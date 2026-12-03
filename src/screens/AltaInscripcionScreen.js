@@ -106,6 +106,49 @@ function AvisoSba({ t, sba }) {
   );
 }
 
+// J-3: los dos compañeros y el jinete del propio animal salen del padrón del
+// equipo, no los elige el socio. Se usa al elegirlo a mano y al preseleccionar
+// el que ya declararon otros.
+function trioDelEquipo(equipo, animalId) {
+  const propios = equipo.animales.filter((a) => a.id === animalId);
+  const otros = equipo.animales.filter((a) => a.id !== animalId);
+  return {
+    equipo,
+    companiero: otros[0] || null,
+    companiero2: otros[1] || null,
+    jinete: propios[0]?.jinete || null,
+  };
+}
+
+// La `unidad` de A3: la yunta o el equipo que OTRAS inscripciones vivas del
+// evento ya declararon para este animal en esa categoría. Se deja elegido para
+// que el socio no tenga que buscar de nuevo a quien ya lo nombró.
+//
+// ⚠️ Es una sugerencia EDITABLE, no un dato confirmado: la otra inscripción
+// puede cambiar o darse de baja antes del alta, y el POST valida todo de nuevo.
+// El selector se sigue abriendo igual.
+//
+// En yunta alcanza con el compañero que trae. En equipo NO: el trío y el jinete
+// salen del padrón (J-3), que la unidad no tiene, así que acá sólo queda
+// anotado qué equipo buscar y lo completa A7. Y un `equipo: null` en una prueba
+// de equipo (la declarante lo guardó sin id, sólo con el nombre) no es una
+// yunta: ahí el equipo lo elige el socio a mano.
+function preseleccion(modalidad, unidad) {
+  if (!unidad) return null;
+  if (modalidad === 'yunta') {
+    const companiero = unidad.companeros[0];
+    return companiero ? { companiero, sugerida: true } : null;
+  }
+  if (modalidad === 'equipo' && unidad.equipo) return { equipoSugerido: unidad.equipo };
+  return null;
+}
+
+// La prueba que está eligiendo compañero o equipo, para ver desde los pasos de
+// yunta y equipo qué hay elegido ahora.
+function pruebaDe(sel, destino) {
+  return sel.pruebas.find((p) => p.prueba === destino?.prueba && p.categoria === destino?.categoria) || null;
+}
+
 export default function AltaInscripcionScreen({ t, topInset, onSalir, onHecho }) {
   const [paso, setPaso] = React.useState('alertas');
   const [sel, setSel] = React.useState({
@@ -141,14 +184,19 @@ export default function AltaInscripcionScreen({ t, topInset, onSalir, onHecho })
     setPaso(destino.modalidad === 'equipo' ? 'equipo' : 'yunta');
   };
 
-  const parchearPrueba = (cambios) => set({
-    pruebas: sel.pruebas.map((p) => (
-      p.prueba === destinoUnidad.prueba && p.categoria === destinoUnidad.categoria ? { ...p, ...cambios } : p
-    )),
-  });
+  // Va por update funcional porque el parche de la preselección del equipo
+  // llega desde un `.then`, cuando `sel` ya puede ser otra.
+  const parchearPruebaDe = (prueba, categoria, cambios) => setSel((s) => ({
+    ...s,
+    pruebas: s.pruebas.map((p) => (p.prueba === prueba && p.categoria === categoria ? { ...p, ...cambios } : p)),
+  }));
 
+  const parchearPrueba = (cambios) => parchearPruebaDe(destinoUnidad.prueba, destinoUnidad.categoria, cambios);
+
+  // Elegido a mano ya no es una sugerencia: el aviso de que lo declaró otra
+  // inscripción deja de corresponder.
   const guardarCompaniero = (candidato) => {
-    parchearPrueba({ companiero: candidato });
+    parchearPrueba({ companiero: candidato, sugerida: false });
     setDestinoUnidad(null);
     setPaso('participacion');
   };
@@ -156,14 +204,7 @@ export default function AltaInscripcionScreen({ t, topInset, onSalir, onHecho })
   // J-3: al elegir el equipo, los dos compañeros y el jinete del propio animal
   // salen del padrón — el socio no los elige, como en la web.
   const guardarEquipo = (equipo) => {
-    const propios = equipo.animales.filter((a) => a.id === sel.animal.id);
-    const otros = equipo.animales.filter((a) => a.id !== sel.animal.id);
-    parchearPrueba({
-      equipo,
-      companiero: otros[0] || null,
-      companiero2: otros[1] || null,
-      jinete: propios[0]?.jinete || null,
-    });
+    parchearPrueba({ ...trioDelEquipo(equipo, sel.animal.id), equipoSugerido: null, sugerida: false });
     setDestinoUnidad(null);
     setPaso('participacion');
   };
@@ -227,6 +268,7 @@ export default function AltaInscripcionScreen({ t, topInset, onSalir, onHecho })
       {paso === 'participacion' && (
         <PasoParticipacion
           t={t} sel={sel} set={set} onJinete={elegirJinete} onUnidad={elegirUnidad}
+          onParchear={parchearPruebaDe}
           // El aviso del evento (alerta3) es una pantalla propia, como en la
           // web; si el evento no lo trae, se saltea.
           onSeguir={() => setPaso(tieneContenido(sel.evento?.alerta3) ? 'alerta3' : 'confirmar')}
@@ -878,7 +920,7 @@ function SelectorCabania({ t, cabanias, valor, onElegir }) {
 
 // ── 4. Participación ───────────────────────────────────────────────
 
-function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onSeguir }) {
+function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onParchear, onSeguir }) {
   const [opciones, setOpciones] = React.useState(null);
   const [error, setError] = React.useState(null);
   const [intento, reintentar] = useReintento();
@@ -891,6 +933,32 @@ function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onSeguir }) {
       .catch((e) => { if (!cancelado) setError(mensaje(e)); });
     return () => { cancelado = true; };
   }, [sel.evento.id, sel.animal.id, sel.sexo, sel.presentacion, intento]);
+
+  // La unidad trae el equipo como {id, nombre}, pero el trío y el jinete salen
+  // del padrón (J-3): hay que pedir A7 y dejar elegido el que matchea. Si ya no
+  // está en la lista, o quedó con un jinete con deuda o bloqueado, se deja sin
+  // elegir y el socio lo elige a mano, como antes — es una sugerencia, no un
+  // dato confirmado. Un error de red tampoco frena el alta.
+  React.useEffect(() => {
+    const pendiente = sel.pruebas.find((p) => p.equipoSugerido && !p.equipo);
+    if (!pendiente) return;
+    let cancelado = false;
+    const { prueba, categoria, equipoSugerido } = pendiente;
+    const limpiar = () => onParchear(prueba, categoria, { equipoSugerido: null });
+    fetchEquipos({ animal: sel.animal.id, evento: sel.evento.id, prueba, categoria })
+      .then((r) => {
+        if (cancelado) return;
+        const elegible = (Array.isArray(r) ? r : r?.data || []).map(mapEquipo)
+          .find((e) => e.id === equipoSugerido.id && e.habilitado && !e.bloqueado);
+        if (!elegible) return limpiar();
+        onParchear(prueba, categoria, {
+          ...trioDelEquipo(elegible, sel.animal.id), equipoSugerido: null, sugerida: true,
+        });
+      })
+      .catch(() => { if (!cancelado) limpiar(); });
+    return () => { cancelado = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel.pruebas, sel.animal.id, sel.evento.id]);
 
   if (error) return <ErrorCard t={t} texto={error} onReintentar={reintentar} />;
   if (!opciones) return <Cargando t={t} />;
@@ -912,6 +980,9 @@ function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onSeguir }) {
         prueba: prueba.id, categoria: catId, modalidad: prueba.modalidad,
         nombre: prueba.nombre, categoriaNombre: cat?.nombre || null,
         jinete: null, domador: null, companiero: null, companiero2: null, equipo: null,
+        // La yunta o el equipo que ya declararon otros para este animal, si la
+        // API lo trae (`unidad` de A3). Sin la clave, nada cambia.
+        ...preseleccion(prueba.modalidad, cat?.unidad),
       };
     });
     set({ pruebas: [...otrasPruebas, ...deEsta] });
@@ -1164,6 +1235,13 @@ function SelectorUnidad({ t, elegida, modalidad, contexto, onPress }) {
           {elegida.jinete ? ` — jinete ${nombreJinete(elegida.jinete)}` : ' — sin jinete en el padrón'}
         </Text>
       )}
+      {/* Vino preseleccionado de otra inscripción del evento: se dice de dónde
+          sale y que se puede cambiar, porque no lo eligió el socio. */}
+      {elegida.sugerida && elegido && (
+        <Text style={{ fontFamily: F.body, fontSize: 11.5, color: t.textMute, marginTop: 6, lineHeight: 17 }}>
+          Ya lo declaró otra inscripción de este evento. Podés cambiarlo.
+        </Text>
+      )}
     </>
   );
 }
@@ -1349,6 +1427,11 @@ function PasoYunta({ t, sel, destino, onElegir }) {
   // que estar: vacío no sirve.
   const puedeBuscar = sbaValido(sba) && (sexo === 1 || sexo === 2) && !buscando;
 
+  // Con qué compañero quedó la prueba: el que eligió el socio, o el que
+  // preseleccionó la unidad de A3. Se dice acá para que el paso no parezca
+  // vacío cuando ya hay uno, y para saber qué se está reemplazando.
+  const elegida = pruebaDe(sel, destino);
+
   const buscar = async () => {
     if (!puedeBuscar) return;
     Keyboard.dismiss();
@@ -1369,6 +1452,12 @@ function PasoYunta({ t, sel, destino, onElegir }) {
 
   return (
     <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}>
+      {elegida?.companiero && (
+        <Text style={{ fontFamily: F.body, fontSize: 13, color: t.textMute, marginBottom: 16, lineHeight: 19 }}>
+          Ahora va con {elegida.companiero.nombre}
+          {elegida.sugerida ? ', que ya lo declaró en este evento' : ''}. Buscá otro S.B.A. para cambiarlo.
+        </Text>
+      )}
       <View style={{ gap: 14 }}>
         <Field t={t} label="S.B.A. del compañero" placeholder="Número de S.B.A." value={sba} onChange={setSba} keyboardType="number-pad" />
         <View>
@@ -1447,6 +1536,10 @@ function PasoEquipo({ t, sel, destino, onElegir, onNuevo }) {
   if (error) return <ErrorCard t={t} texto={error} onReintentar={reintentar} />;
   if (!equipos) return <Cargando t={t} />;
 
+  // El que ya está elegido en la prueba, sea porque lo eligió el socio o porque
+  // lo preseleccionó la unidad de A3: se marca para poder cambiarlo a sabiendas.
+  const elegido = pruebaDe(sel, destino)?.equipo || null;
+
   return (
     <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40, gap: 10 }} showsVerticalScrollIndicator={false}>
       {equipos.length === 0 && (
@@ -1461,7 +1554,12 @@ function PasoEquipo({ t, sel, destino, onElegir, onNuevo }) {
         return (
           <TouchableOpacity key={e.id} onPress={() => !bloqueado && onElegir(e)} disabled={bloqueado} activeOpacity={0.8}>
             <Card t={t} style={{ padding: 14 }}>
-              <Text style={{ fontFamily: F.display, fontSize: 15, color: bloqueado ? t.textDim : t.text }}>{e.nombre}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={{ flex: 1, fontFamily: F.display, fontSize: 15, color: bloqueado ? t.textDim : t.text }}>{e.nombre}</Text>
+                {e.id === elegido?.id && (
+                  <Text style={{ fontFamily: F.bodyBold, fontSize: 10, color: t.accent, letterSpacing: 1.2, textTransform: 'uppercase' }}>Elegido</Text>
+                )}
+              </View>
               <Text style={{ fontFamily: F.body, fontSize: 11.5, color: t.textMute, marginTop: 4, lineHeight: 17 }}>
                 {e.animales.map((a) => a.nombre).filter(Boolean).join(' · ') || 'Sin integrantes'}
               </Text>
