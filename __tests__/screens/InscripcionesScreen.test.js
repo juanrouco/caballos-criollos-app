@@ -152,10 +152,20 @@ describe('InscripcionesScreen', () => {
     expect(await findByText('LA ÑANDÚ')).toBeTruthy();
   });
 
-  test('el botón de inscribir está en el header, no al pie del listado', async () => {
-    // Al pie hay que scrollear todas las anteriores para llegar.
-    const { getByLabelText } = await renderLogueada();
-    expect(getByLabelText('Inscribir un animal')).toBeTruthy();
+  test('el botón de inscribir dice qué hace, y está arriba del listado', async () => {
+    // Al pie hay que scrollear todas las anteriores para llegar. Y con su
+    // nombre no entra en el header, así que se lleva una fila propia: un «+»
+    // pelado no decía qué agregaba.
+    const { getByLabelText, getByText } = await renderLogueada();
+    expect(getByLabelText('Agregar inscripción')).toBeTruthy();
+    expect(getByText('Agregar inscripción')).toBeTruthy();
+  });
+
+  test('sin sesión no se ofrece inscribir', async () => {
+    // Nada que agregar: la pantalla pide entrar con la cuenta.
+    const { findByText, queryByLabelText } = renderPantalla();
+    await findByText('Ingresar');
+    expect(queryByLabelText('Agregar inscripción')).toBeNull();
   });
 
   test('tocar una inscripción abre su detalle', async () => {

@@ -71,18 +71,23 @@ export default function InscripcionesScreen({ t, topInset, onBack }) {
           <Icon name="arrowL" size={18} color={t.text} />
         </TouchableOpacity>
         <Text style={{ fontFamily: F.display, fontSize: 24, color: t.text, flex: 1 }} numberOfLines={1}>{titulo}</Text>
-        {/* Inscribir vive en el header y no al pie del listado: al pie hay que
-            scrollear todas las inscripciones anteriores para llegar. */}
-        {status === 'in' && vista.nombre === 'lista' && (
-          <TouchableOpacity
-            onPress={() => setVista({ nombre: 'alta' })}
-            accessibilityLabel="Inscribir un animal"
-            style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: t.accent, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Icon name="plus" size={20} color={t.bg} />
-          </TouchableOpacity>
-        )}
       </View>
+
+      {/* Inscribir va arriba del listado y no al pie: al pie hay que scrollear
+          todas las inscripciones anteriores para llegar. Y va en una fila
+          propia y no en el header, donde sólo entraba como un «+» pelado que
+          no decía qué agregaba. Queda afuera del scroll, así que no se va de
+          la pantalla por más inscripciones que haya. */}
+      {status === 'in' && vista.nombre === 'lista' && (
+        <TouchableOpacity
+          onPress={() => setVista({ nombre: 'alta' })}
+          accessibilityLabel="Agregar inscripción"
+          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginHorizontal: 20, marginBottom: 18, paddingVertical: 13, borderRadius: 12, backgroundColor: t.accent }}
+        >
+          <Icon name="plus" size={18} color={t.bg} />
+          <Text style={{ fontFamily: F.bodyBold, fontSize: 14.5, color: t.bg }}>Agregar inscripción</Text>
+        </TouchableOpacity>
+      )}
 
       {status === 'loading' ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color={t.accent} /></View>
