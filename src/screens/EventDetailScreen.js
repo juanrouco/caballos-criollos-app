@@ -6,6 +6,7 @@ import { Icon, Card, Cucarda, Divider, F } from '../components';
 import { withAlpha } from '../theme';
 import { cucardaDePremio, cucardaFuncional } from '../cucardas';
 import { formatDate, formatDateLong, fixCp1252, tieneContenido } from '../format';
+import { esCategoriaHandicap, animalConHandicap, handicapDeYunta } from '../handicap';
 import HtmlBody from '../HtmlBody';
 import {
   fetchEvento, fetchEventoCatalogo, fetchEventoResultados,
@@ -324,7 +325,7 @@ function CatalogoContent({ t, catalogo, navigation }) {
       // La key incluye el índice: la API parte Freno de Oro / Copa Incentivo
       // y Rodeos / Paleteada en entradas separadas que COMPARTEN el id de la
       // prueba subyacente (ver docs/README.md), así que el id solo no alcanza.
-      if (cats.length > 0) list.push({ key: `pf-${p.id ?? 'x'}-${idx}`, label: p.nombre, cats, showJinete });
+      if (cats.length > 0) list.push({ key: `pf-${p.id ?? 'x'}-${idx}`, label: p.nombre, cats, showJinete, pruebaId: p.id });
     });
     return list;
   }, [catalogo]);
@@ -362,14 +363,15 @@ function CatalogoContent({ t, catalogo, navigation }) {
       )}
       <View style={{ gap: 8 }}>
         {current.cats.map((cat) => (
-          <CategoryAccordion key={cat.id} t={t} cat={cat} showJinete={current.showJinete} navigation={navigation} />
+          <CategoryAccordion key={cat.id} t={t} cat={cat} showJinete={current.showJinete} pruebaId={current.pruebaId} navigation={navigation} />
         ))}
       </View>
     </View>
   );
 }
 
-function CategoryAccordion({ t, cat, showJinete, navigation }) {
+function CategoryAccordion({ t, cat, showJinete, pruebaId, navigation }) {
+  const conHandicap = esCategoriaHandicap(cat, pruebaId);
   const [open, setOpen] = React.useState(false);
   // Rodeo cats traen yuntas[] (par de animales con jinete c/u) y aparte
   // campero equipos[] (tropilla con nombre), en vez de animales[]. El resto
@@ -406,7 +408,7 @@ function CategoryAccordion({ t, cat, showJinete, navigation }) {
           {isRodeo
             ? yuntas.map((y, i) => (
                 <View key={`y-${y.orden ?? i}-${i}`}>
-                  <CatalogYuntaGroup t={t} yunta={y} order={i + 1} navigation={navigation} />
+                  <CatalogYuntaGroup t={t} yunta={y} order={i + 1} conHandicap={conHandicap} navigation={navigation} />
                   {i < yuntas.length - 1 && <Divider t={t} style={{ marginLeft: 0 }} />}
                 </View>
               ))
@@ -434,7 +436,7 @@ function CategoryAccordion({ t, cat, showJinete, navigation }) {
 // animales con todos sus datos (box, nombre, sexo/nac/pelaje, R.P./S.B.A.,
 // jinete). Es la versión del catálogo — la de resultados (RodeoAnimalRow)
 // es minimal porque ahí el detalle del animal no es el foco.
-function CatalogYuntaGroup({ t, yunta, order, navigation }) {
+function CatalogYuntaGroup({ t, yunta, order, conHandicap, navigation }) {
   const animales = yunta.animales || [];
   // Sin fondo propio: queda sobre el surface (blanco) del card, igual que las
   // filas de morfología / tipo y aptitud. El header "Yunta N" alcanza para
@@ -448,24 +450,41 @@ function CatalogYuntaGroup({ t, yunta, order, navigation }) {
       </View>
       {animales.map((a, i) => (
         <View key={`${a.id ?? 'a'}-${i}`}>
-          <CatalogYuntaAnimalRow t={t} a={a} navigation={navigation} />
+          <CatalogYuntaAnimalRow t={t} a={a} conHandicap={conHandicap} navigation={navigation} />
           {i < animales.length - 1 && <Divider t={t} style={{ marginLeft: 14 }} />}
         </View>
       ))}
+      {conHandicap && <HandicapTotal t={t} animales={animales} />}
     </View>
   );
 }
 
-function CatalogYuntaAnimalRow({ t, a, navigation }) {
+// Lo que corre en la categoría de handicap es la suma de los dos jinetes, y
+// cada uno ya muestra el suyo en su fila: el total va al pie de la yunta.
+function HandicapTotal({ t, animales }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: t.border }}>
+      <Text style={{ fontSize: 10, color: t.textMute, letterSpacing: 1.2, textTransform: 'uppercase' }}>Handicap total</Text>
+      <Text style={{ fontFamily: F.mono, fontSize: 11, color: t.text }}>{fmtPts(handicapDeYunta(animales))}</Text>
+    </View>
+  );
+}
+
+function CatalogYuntaAnimalRow({ t, a, conHandicap, navigation }) {
   const jinete = a.jinete ? [a.jinete.nombre, a.jinete.apellido].filter(Boolean).join(' ') : '';
+  // El nombre viene con el handicap pegado atrás; se muestra aparte. Va en su
+  // propia línea y no pegado al jinete —de quien es— porque los nombres largos
+  // («IVAN ALEJANDRO CATINARI») se comen el número.
+  const { nombre, handicap } = animalConHandicap(a);
   return (
     <TouchableOpacity onPress={() => a.id && navigation.navigate('HorseDetail', { id: a.id })} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12 }}>
       <Text numberOfLines={1} allowFontScaling={false} style={{ width: 44, fontFamily: F.mono, fontSize: 13, color: t.accent, textAlign: 'center' }}>{a.box ?? '—'}</Text>
       <View style={{ width: 1, height: 36, backgroundColor: t.border }} />
       <View style={{ flex: 1 }}>
-        <Text style={{ fontFamily: F.display, fontSize: 14.5, color: t.text }} numberOfLines={1}>{a.nombre || '—'}</Text>
+        <Text style={{ fontFamily: F.display, fontSize: 14.5, color: t.text }} numberOfLines={1}>{nombre || '—'}</Text>
         <AnimalMetaLines t={t} a={a} />
         {!!jinete && <Text style={{ fontSize: 10.5, color: t.textMute, marginTop: 2, fontFamily: F.mono }} numberOfLines={1}>Jinete: {jinete}</Text>}
+        {conHandicap && <Text style={{ fontSize: 10.5, color: t.textMute, marginTop: 1, fontFamily: F.mono }} numberOfLines={1}>Handicap {fmtPts(handicap || 0)}</Text>}
       </View>
       <Icon name="arrow" size={15} color={t.textDim} />
     </TouchableOpacity>
@@ -989,6 +1008,10 @@ function RodeosSection({ t, pruebas, openDetail, navigation, pruebaKey }) {
               pruebaNombre: p.prueba?.nombre || 'Rodeos',
               categoriaTitle: title,
               clasificacion: p.clasificacion,
+              // El detalle no recibe la categoría, y la presencia del campo
+              // `handicap` en los animales no alcanza: la API lo manda en toda
+              // categoría de rodeos que no sea CopaEspecial.
+              conHandicap: esCategoriaHandicap(p.categoria, p.prueba?.id),
               yunta,
             }) : undefined}
             navigation={navigation}
@@ -1006,6 +1029,8 @@ function RodeoCard({ t, title, prueba, featured, onPressYunta, navigation, prueb
   const [open, setOpen] = React.useState(false);
   const yuntas = prueba.yuntas || [];
   if (yuntas.length === 0) return null;
+  // Acá sí lo dice la API: `categoria.handicap`.
+  const conHandicap = esCategoriaHandicap(prueba.categoria, prueba.prueba?.id);
   return (
     <View style={{ backgroundColor: t.surface, borderRadius: 12, borderWidth: 1, borderColor: (open || featured) ? withAlpha(t.accent, 0.5) : t.border, overflow: 'hidden' }}>
       <TouchableOpacity onPress={() => setOpen(!open)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
@@ -1025,6 +1050,7 @@ function RodeoCard({ t, title, prueba, featured, onPressYunta, navigation, prueb
           {yuntas.map((y, i) => (
             <View key={`y-${i}`}>
               <RodeoYunta
+              conHandicap={conHandicap}
                 t={t}
                 yunta={y}
                 fallbackRank={i + 1}
@@ -1054,7 +1080,7 @@ function fmtPts(n) {
 // Una yunta en resultados: header chico (puesto + "Yunta" + total) y las dos
 // filas de animales, todo sobre blanco — misma idea que CatalogYuntaGroup, con
 // las líneas extra de Día 1 / Día 2 y Última vaca que aporta el rodeo.
-function RodeoYunta({ t, yunta, fallbackRank, clasificacion, onPressYunta, navigation, pruebaKey }) {
+function RodeoYunta({ t, yunta, fallbackRank, clasificacion, conHandicap, onPressYunta, navigation, pruebaKey }) {
   const isCopa = clasificacion === 'CopaEspecial';
   // Para CopaEspecial no hay puesto.general (la API ordena por dia1 desc),
   // así que usamos el índice del array como rank visual.
@@ -1104,11 +1130,12 @@ function RodeoYunta({ t, yunta, fallbackRank, clasificacion, onPressYunta, navig
       <View>
         {animales.map((a, i) => (
           <View key={`${a.id ?? 'a'}-${i}`}>
-            <RodeoAnimalRow t={t} a={a} onPress={onPressYunta ? () => onPressYunta(yunta) : undefined} navigation={navigation} />
+            <RodeoAnimalRow t={t} a={a} conHandicap={conHandicap} onPress={onPressYunta ? () => onPressYunta(yunta) : undefined} navigation={navigation} />
             {i < animales.length - 1 && <Divider t={t} style={{ marginLeft: 14 }} />}
           </View>
         ))}
       </View>
+      {conHandicap && <HandicapTotal t={t} animales={animales} />}
       {!isCopa && totDia1 != null && totDia2 != null && (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 8, borderTopWidth: 1, borderTopColor: t.border }}>
           <Text style={{ fontSize: 10, color: t.textMute, letterSpacing: 1.2, textTransform: 'uppercase' }}>Día 1</Text>
@@ -1148,8 +1175,12 @@ function RodeoYunta({ t, yunta, fallbackRank, clasificacion, onPressYunta, navig
   );
 }
 
-function RodeoAnimalRow({ t, a, onPress, navigation }) {
+function RodeoAnimalRow({ t, a, conHandicap, onPress, navigation }) {
   const jinete = a.jinete ? [a.jinete.nombre, a.jinete.apellido].filter(Boolean).join(' ') : '';
+  // Igual que en el catálogo: el handicap sale del nombre y se muestra en su
+  // propia línea, debajo del jinete, que es de quien es. Acá la API además lo
+  // manda como campo, que es el que gana.
+  const { nombre, handicap } = animalConHandicap(a);
   // Con onPress custom (detalle del resultado) se usa ese; sin él, el
   // comportamiento histórico: abrir el pedigree del animal.
   const handlePress = onPress || (() => a.id && navigation.navigate('HorseDetail', { id: a.id }));
@@ -1160,8 +1191,9 @@ function RodeoAnimalRow({ t, a, onPress, navigation }) {
       )}
       {a.box != null && <View style={{ width: 1, height: 28, backgroundColor: t.border }} />}
       <View style={{ flex: 1 }}>
-        <Text style={{ fontFamily: F.display, fontSize: 14.5, color: t.text }} numberOfLines={1}>{a.nombre || '—'}</Text>
+        <Text style={{ fontFamily: F.display, fontSize: 14.5, color: t.text }} numberOfLines={1}>{nombre || '—'}</Text>
         {!!jinete && <Text style={{ fontSize: 10.5, color: t.textMute, marginTop: 3, fontFamily: F.mono }} numberOfLines={1}>Jinete: {jinete}</Text>}
+        {conHandicap && <Text style={{ fontSize: 10.5, color: t.textMute, marginTop: 1, fontFamily: F.mono }} numberOfLines={1}>Handicap {fmtPts(handicap || 0)}</Text>}
       </View>
       <Icon name="arrow" size={15} color={t.textDim} />
     </TouchableOpacity>

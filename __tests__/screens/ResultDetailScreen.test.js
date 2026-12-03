@@ -256,6 +256,8 @@ describe('ResultDetailScreen', () => {
     expect(getByText('Rodeo Uno')).toBeTruthy();
     expect(getByText('Rodeo Dos')).toBeTruthy();
     expect(getByText('Jinete: Juan Pérez')).toBeTruthy();
+    // Esta categoría no corre con handicap: no se muestra ni como 0.
+    expect(queryByText('Handicap total')).toBeNull();
     expect(getAllByText('Ver pedigree').length).toBe(2);
     fireEvent.press(getByText('Rodeo Uno'));
     expect(nav.navigate).toHaveBeenCalledWith('HorseDetail', { id: 'pdre:1' });
@@ -298,6 +300,36 @@ describe('ResultDetailScreen', () => {
     expect(getAllByText('Vaca 1').length).toBe(2);
     expect(getAllByText('Vaca 2').length).toBe(2);
     expect(queryByText('Vaca 13')).toBeNull();
+  });
+
+  // El detalle no recibe la categoría: quién corre con handicap se lo dice
+  // EventDetail por params (`conHandicap`).
+  test('rodeos con handicap: el de cada jinete en su ficha y la suma en Datos', () => {
+    const { getByText, getAllByText, queryByText } = render(
+      <ResultDetailScreen t={T} navigation={navStub()} route={routeStub({
+        ...RODEO_PARAMS,
+        categoriaTitle: 'Handicap · Final',
+        conHandicap: true,
+        yunta: {
+          ...YUNTA,
+          totales: { dia1: 50.5, dia2: 46, handicap: { dia1: 15, dia2: 15 } },
+          animales: [
+            { id: 'pdre:1', nombre: 'SOÑADA PAYUCANO (-5)', handicap: { dia1: 5, dia2: 5 }, jinete: { nombre: 'Juan', apellido: 'Pérez' } },
+            { id: 'pdre:2', nombre: 'LACAMPANA HUINCA (-10)', handicap: { dia1: 10, dia2: 10 }, jinete: { nombre: 'Ana', apellido: 'García' } },
+          ],
+        },
+      })} />,
+    );
+    // El sufijo que hoy pega el backend no se muestra: el handicap va aparte.
+    expect(getByText('SOÑADA PAYUCANO')).toBeTruthy();
+    expect(queryByText('SOÑADA PAYUCANO (-5)')).toBeNull();
+    expect(getByText('Jinete: Juan Pérez')).toBeTruthy();
+    expect(getByText('Handicap 5')).toBeTruthy();
+    expect(getByText('Jinete: Ana García')).toBeTruthy();
+    expect(getByText('Handicap 10')).toBeTruthy();
+    expect(getByText('Handicap total')).toBeTruthy();
+    // 5 + 10. El otro «15» de la pantalla es la Vaca 2 del día 1.
+    expect(getAllByText('15').length).toBe(2);
   });
 
   test('resultado sin puesto ni total no rompe (sin corrida)', async () => {

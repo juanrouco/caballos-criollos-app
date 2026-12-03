@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, F } from '../components';
 import { fetchResultadoDetalle } from '../api';
 import { formatDate } from '../format';
+import { animalConHandicap, handicapDeYunta } from '../handicap';
 
 // Detalle de un resultado de prueba funcional individual (F.Z.B., corral de
 // aparte, freno de oro): puesto + puntaje + la ficha del animal y su jinete,
@@ -41,7 +42,7 @@ function withAlpha(hex, a) {
 }
 
 export default function ResultDetailScreen({ t, navigation, route }) {
-  const { eventoId, prueba, pruebaNombre, categoriaTitle, resultado, yunta } = route.params || {};
+  const { eventoId, prueba, pruebaNombre, categoriaTitle, resultado, yunta, conHandicap } = route.params || {};
   const insets = useSafeAreaInsets();
   // Padding inferior para que el final (card Datos) no quede tapado por la
   // botonera flotante — mismo criterio que HorseDetailScreen.
@@ -91,6 +92,9 @@ export default function ResultDetailScreen({ t, navigation, route }) {
     ? [
         yunta.equipo?.nombre && ['Equipo', String(yunta.equipo.nombre).trim()],
         yunta.equipo2?.nombre && ['Equipo 2', String(yunta.equipo2.nombre).trim()],
+        // La suma de los dos jinetes, que es lo que descuenta la yunta. Cada
+        // uno muestra el suyo en su ficha, más abajo.
+        conHandicap && ['Handicap total', fmtPts(handicapDeYunta(animales))],
       ]
     : [
         a.cabania && ['Cabaña', String(a.cabania).trim()],
@@ -139,6 +143,10 @@ export default function ResultDetailScreen({ t, navigation, route }) {
             const reg = [an.sba != null && `S.B.A. ${an.sba}`, an.rp != null && `R.P. ${an.rp}`].filter(Boolean).join(' · ');
             const meta = [an.sexo, an.fecha_nacimiento && `Nac. ${formatDate(an.fecha_nacimiento)}`, (an.pelaje || '').trim()].filter(Boolean).join(' · ');
             const jin = jineteDe(an);
+            // El nombre trae el handicap pegado atrás: se muestra aparte, en
+            // su propia línea debajo del jinete, que es de quien es (pegado al
+            // jinete, un nombre largo se come el número).
+            const { nombre: nombreAn, handicap } = animalConHandicap(an);
             return (
               <TouchableOpacity
                 key={`${an.id ?? 'a'}-${i}`}
@@ -146,12 +154,13 @@ export default function ResultDetailScreen({ t, navigation, route }) {
                 style={{ backgroundColor: t.surface, borderRadius: 14, borderWidth: 1, borderColor: t.border, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontFamily: F.display, fontSize: 17, color: t.text }} numberOfLines={2}>{an.nombre || '—'}</Text>
+                  <Text style={{ fontFamily: F.display, fontSize: 17, color: t.text }} numberOfLines={2}>{nombreAn || '—'}</Text>
                   {!!reg && <Text style={{ fontSize: 11, color: t.textMute, marginTop: 4, fontFamily: F.mono }} numberOfLines={1}>{reg}</Text>}
                   {!!meta && <Text style={{ fontSize: 11, color: t.textMute, marginTop: 2 }} numberOfLines={1}>{meta}</Text>}
                   {/* En la yunta cada animal lleva su jinete; en las
                       individuales el jinete va en la card Datos. */}
                   {isRodeo && !!jin && <Text style={{ fontSize: 11, color: t.textMute, marginTop: 2, fontFamily: F.mono }} numberOfLines={1}>Jinete: {jin}</Text>}
+                  {isRodeo && conHandicap && <Text style={{ fontSize: 11, color: t.textMute, marginTop: 2, fontFamily: F.mono }} numberOfLines={1}>Handicap {fmtPts(handicap || 0)}</Text>}
                   <Text style={{ fontSize: 10.5, color: t.accent, marginTop: 6, fontFamily: F.bodyBold }}>Ver pedigree</Text>
                 </View>
                 <Icon name="arrow" size={16} color={t.textDim} />

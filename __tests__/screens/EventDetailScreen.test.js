@@ -609,6 +609,9 @@ describe('EventDetailScreen', () => {
       pruebaNombre: 'Rodeos',
       categoriaTitle: 'Categ. 19 - Final Adulta · Final',
       clasificacion: 'Final',
+      // Esta categoría no corre con handicap, y el detalle necesita saberlo:
+      // el campo `handicap` de los animales viene en toda categoría de rodeos.
+      conHandicap: false,
       yunta,
     });
   });
@@ -1601,6 +1604,104 @@ describe('EventDetailScreen', () => {
     await findByText('Expo Nacional');
     fireEvent.press(getByText('Catálogo'));
     await waitFor(() => expect(getByText('Cat. 17')).toBeTruthy());
+  });
+
+  // --- handicap de rodeos -------------------------------------------------
+  // Hoy el catálogo no manda el handicap como campo: sólo viene pegado al
+  // nombre del animal. Se reconoce la categoría por id (la 2 de la prueba 2).
+  test('catálogo de handicap: cada jinete muestra el suyo y la yunta el total', async () => {
+    fetchEvento.mockResolvedValueOnce(evento({ id: 901 }));
+    fetchEventoCatalogo.mockResolvedValueOnce({
+      pruebas_funcionales: [{
+        id: 2, nombre: 'Rodeos',
+        categorias: [{
+          id: 2, nombre: 'Handicap',
+          yuntas: [{
+            orden: 1,
+            animales: [
+              { id: 'pdre:1', box: 'A-1', nombre: 'SOÑADA PAYUCANO (-5)', jinete: { nombre: 'Juan', apellido: 'Pérez' } },
+              { id: 'pdre:2', box: 'A-2', nombre: 'LACAMPANA HUINCA (-10)', jinete: { nombre: 'Ana', apellido: 'García' } },
+            ],
+          }],
+        }],
+      }],
+      morfologicas: [],
+    });
+    fetchEventoResultados.mockResolvedValueOnce({});
+    const { findByText, getByText, queryByText } = render(
+      <EventDetailScreen t={T} navigation={navStub()} route={routeStub({ id: 901 })} />,
+    );
+    fireEvent.press(await findByText('Handicap'));
+    // El sufijo del nombre se va: el handicap se muestra aparte.
+    await waitFor(() => expect(getByText('SOÑADA PAYUCANO')).toBeTruthy());
+    expect(queryByText('SOÑADA PAYUCANO (-5)')).toBeNull();
+    expect(getByText('Jinete: Juan Pérez')).toBeTruthy();
+    expect(getByText('Handicap 5')).toBeTruthy();
+    expect(getByText('Jinete: Ana García')).toBeTruthy();
+    expect(getByText('Handicap 10')).toBeTruthy();
+    expect(getByText('Handicap total')).toBeTruthy();
+    expect(getByText('15')).toBeTruthy();
+  });
+
+  test('catálogo: una categoría de rodeos que no es la de handicap no lo muestra', async () => {
+    fetchEvento.mockResolvedValueOnce(evento({ id: 902 }));
+    fetchEventoCatalogo.mockResolvedValueOnce({
+      pruebas_funcionales: [{
+        id: 2, nombre: 'Rodeos',
+        categorias: [{
+          id: 312, nombre: 'Categ. 19 - Final Adulta',
+          yuntas: [{
+            orden: 1,
+            animales: [{ id: 'pdre:1', box: 'A-1', nombre: 'VIROLERO RENEGADA', jinete: { nombre: 'Luis', apellido: 'M.' } }],
+          }],
+        }],
+      }],
+      morfologicas: [],
+    });
+    fetchEventoResultados.mockResolvedValueOnce({});
+    const { findByText, getByText, queryByText } = render(
+      <EventDetailScreen t={T} navigation={navStub()} route={routeStub({ id: 902 })} />,
+    );
+    fireEvent.press(await findByText('Categ. 19 - Final Adulta'));
+    await waitFor(() => expect(getByText('VIROLERO RENEGADA')).toBeTruthy());
+    // Sin handicap informado un «0» sería un dato inventado.
+    expect(getByText('Jinete: Luis M.')).toBeTruthy();
+    expect(queryByText('Handicap total')).toBeNull();
+  });
+
+  // En resultados el handicap sí viene como campo, y la categoría viene marcada.
+  test('resultados de handicap: el campo manda y el total es la suma de los dos', async () => {
+    fetchEvento.mockResolvedValueOnce(evento({ id: 903 }));
+    fetchEventoCatalogo.mockResolvedValueOnce({ pruebas_funcionales: [], morfologicas: [] });
+    fetchEventoResultados.mockResolvedValueOnce({
+      rodeos: {
+        pruebas: [{
+          prueba: { id: 2, nombre: 'Rodeos' },
+          categoria: { id: 2, nombre: 'Handicap', handicap: true },
+          clasificacion: 'Final',
+          yuntas: [{
+            puesto: { general: 1 },
+            totales: { dia1: 88, dia2: 86, handicap: { dia1: 15, dia2: 15 } },
+            animales: [
+              { id: 'pdre:1', nombre: 'SOÑADA PAYUCANO (-5)', handicap: { dia1: 5, dia2: 5 }, jinete: { nombre: 'Juan', apellido: 'Pérez' } },
+              { id: 'pdre:2', nombre: 'LACAMPANA HUINCA (-10)', handicap: { dia1: 10, dia2: 10 }, jinete: { nombre: 'Ana', apellido: 'García' } },
+            ],
+          }],
+        }],
+      },
+    });
+    const { findByText, getByText, queryByText } = render(
+      <EventDetailScreen t={T} navigation={navStub()} route={routeStub({ id: 903 })} />,
+    );
+    fireEvent.press(await findByText('Handicap · Final'));
+    await waitFor(() => expect(getByText('SOÑADA PAYUCANO')).toBeTruthy());
+    expect(queryByText('SOÑADA PAYUCANO (-5)')).toBeNull();
+    expect(getByText('Jinete: Juan Pérez')).toBeTruthy();
+    expect(getByText('Handicap 5')).toBeTruthy();
+    expect(getByText('Jinete: Ana García')).toBeTruthy();
+    expect(getByText('Handicap 10')).toBeTruthy();
+    expect(getByText('Handicap total')).toBeTruthy();
+    expect(getByText('15')).toBeTruthy();
   });
 });
 
