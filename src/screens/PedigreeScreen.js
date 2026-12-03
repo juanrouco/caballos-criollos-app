@@ -1,6 +1,6 @@
 import React from 'react';
-import { View, Text, ScrollView, TouchableOpacity, TextInput, ActivityIndicator } from 'react-native';
-import { Icon, Crest, Card, Divider, SectionLabel, F } from '../components';
+import { View, Text, TouchableOpacity, TextInput, ActivityIndicator } from 'react-native';
+import { Icon, Crest, Card, Divider, SectionLabel, FormScroll, F } from '../components';
 import { withAlpha } from '../theme';
 import { fetchAnimales } from '../api';
 import { registrarUso } from '../uso';
@@ -70,7 +70,7 @@ export default function PedigreeScreen({ t, navigation }) {
   };
 
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 130 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+    <FormScroll style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 130 }}>
       <View style={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 20 }}>
         <Text style={{ fontSize: 11, color: t.textMute, letterSpacing: 2, textTransform: 'uppercase', marginBottom: 8 }}>Genealogía</Text>
         <Text style={{ fontFamily: F.display, fontSize: 38, color: t.text }}>Buscar pedigree</Text>
@@ -144,7 +144,7 @@ export default function PedigreeScreen({ t, navigation }) {
           </View>
         </View>
       )}
-    </ScrollView>
+    </FormScroll>
   );
 }
 

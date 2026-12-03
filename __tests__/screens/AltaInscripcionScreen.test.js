@@ -1,6 +1,6 @@
 import React from 'react';
 import { render, fireEvent } from '@testing-library/react-native';
-import { Keyboard } from 'react-native';
+import { Keyboard, ScrollView } from 'react-native';
 
 jest.mock('../../src/api', () => {
   const alta = jest.requireActual('../../src/api/alta');
@@ -632,6 +632,25 @@ describe('AltaInscripcionScreen — paso a paso', () => {
     fireEvent.press(await utils.findByText('Cabestro'));
     fireEvent.press(utils.getByText('Continuar'));
     expect(await utils.findByLabelText('Renspa')).toBeTruthy();
+  });
+
+  test('el paso de datos le hace lugar al teclado', async () => {
+    // Con el Renspa, los campos llegan justo al borde de la pantalla: el
+    // teclado tapa el último y, como no sobra contenido abajo, el scroll no
+    // tiene para dónde subirlo. El `FormScroll` le suma al final el alto del
+    // teclado, que es lo que le da el lugar para correrse.
+    api.fetchEventosAlta.mockResolvedValue([{ ...EVENTO, pide_renspa: true }]);
+    const utils = renderAlta();
+    fireEvent.press(await utils.findByText('Expo Palermo 2026'));
+    fireEvent.changeText(await utils.findByLabelText('S.B.A.'), '123456');
+    fireEvent.press(utils.getByText('Hembra'));
+    fireEvent.press(utils.getByText('Buscar'));
+    fireEvent.press(await utils.findByText('LA ÑANDÚ'));
+    fireEvent.press(await utils.findByText('Cabestro'));
+    fireEvent.press(utils.getByText('Continuar'));
+    await utils.findByLabelText('Renspa');
+    const scrolls = utils.UNSAFE_getAllByType(ScrollView);
+    expect(scrolls.some((s) => s.props.automaticallyAdjustKeyboardInsets)).toBe(true);
   });
 
   test('un Renspa incompleto no deja seguir, y dice qué formato va', async () => {

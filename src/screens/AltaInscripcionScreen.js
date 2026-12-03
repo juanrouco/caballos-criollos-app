@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Modal, Keyboard, useWindowDimensions } from 'react-native';
-import { Icon, Card, Divider, SectionLabel, Field, Boton, F } from '../components';
+import { Icon, Card, Divider, SectionLabel, Field, Boton, FormScroll, F } from '../components';
 import { withAlpha } from '../theme';
 import { formatDate, tieneContenido } from '../format';
 import { describirErrores, describirErroresEquipo, textoEntradaInvalida, textoServicio, textoUsuario, SERVICIO_ALTA } from '../erroresInscripcion';
@@ -595,7 +595,7 @@ function PasoAnimal({ t, evento, onElegir }) {
   };
 
   return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}>
       <View style={{ gap: 14 }}>
         <Field t={t} label="S.B.A." placeholder="Número de S.B.A." value={sba} onChange={setSba} keyboardType="number-pad" />
         <Field t={t} label="R.P." placeholder="Número de R.P." value={rp} onChange={setRp} keyboardType="number-pad" />
@@ -701,7 +701,7 @@ function PasoAnimal({ t, evento, onElegir }) {
           />
         </>
       )}
-    </ScrollView>
+    </FormScroll>
   );
 }
 
@@ -758,7 +758,7 @@ function PasoDatos({ t, sel, set, onSeguir }) {
     && (!pideRenspa || renspaValido(sel.renspa));
 
   return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}>
       <Card t={t} style={{ marginBottom: 22 }}>
         <Dato t={t} label="Animal" value={sel.animal?.nombre} />
         <Dato t={t} label="Criador" value={ficha ? ficha.criador : '…'} />
@@ -787,7 +787,7 @@ function PasoDatos({ t, sel, set, onSeguir }) {
         )}
       </View>
       <Boton t={t} label="Continuar" onPress={onSeguir} disabled={!completo} style={{ marginTop: 22 }} />
-    </ScrollView>
+    </FormScroll>
   );
 }
 
@@ -842,7 +842,7 @@ function SelectorCabania({ t, cabanias, valor, onElegir }) {
             <Field t={t} label="Buscar o escribir una nueva" placeholder="Nombre de la cabaña" value={busca} onChange={setBusca} />
           </View>
 
-          <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30, gap: 8 }} keyboardShouldPersistTaps="handled">
+          <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30, gap: 8 }}>
             {ofrecerNueva && (
               <TouchableOpacity
                 onPress={() => elegir(escrito)}
@@ -869,7 +869,7 @@ function SelectorCabania({ t, cabanias, valor, onElegir }) {
                 {lista.length === 0 ? 'Escribí el nombre de tu cabaña.' : 'Ninguna coincide con la búsqueda.'}
               </Text>
             )}
-          </ScrollView>
+          </FormScroll>
         </View>
       </Modal>
     </View>
@@ -1290,7 +1290,7 @@ function PasoJinete({ t, evento, onElegir, rol }) {
   };
 
   return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}>
       <View style={{ gap: 14 }}>
         <Field t={t} label="Apellido" placeholder={`Apellido del ${esDomador ? 'domador' : 'jinete'}`} value={apellido} onChange={setApellido} />
         <Field t={t} label="Nombre" placeholder={`Nombre del ${esDomador ? 'domador' : 'jinete'}`} value={nombre} onChange={setNombre} />
@@ -1325,7 +1325,7 @@ function PasoJinete({ t, evento, onElegir, rol }) {
           </TouchableOpacity>
         ))}
       </View>
-    </ScrollView>
+    </FormScroll>
   );
 }
 
@@ -1368,7 +1368,7 @@ function PasoYunta({ t, sel, destino, onElegir }) {
   };
 
   return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}>
       <View style={{ gap: 14 }}>
         <Field t={t} label="S.B.A. del compañero" placeholder="Número de S.B.A." value={sba} onChange={setSba} keyboardType="number-pad" />
         <View>
@@ -1415,7 +1415,7 @@ function PasoYunta({ t, sel, destino, onElegir }) {
           );
         })}
       </View>
-    </ScrollView>
+    </FormScroll>
   );
 }
 
@@ -1586,7 +1586,7 @@ function PasoEquipoNuevo({ t, sel, destino, onCreado }) {
 
   return (
     <>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30 }}>
         <Field t={t} label="Nombre del equipo" placeholder="Como lo van a nombrar" value={nombre} onChange={setNombre} />
         <Text style={{ fontFamily: F.body, fontSize: 12, color: t.textMute, marginTop: 8, lineHeight: 18 }}>
           No puede repetir el nombre de otro equipo de este año.
@@ -1620,7 +1620,7 @@ function PasoEquipoNuevo({ t, sel, destino, onCreado }) {
             ))}
           </Card>
         )}
-      </ScrollView>
+      </FormScroll>
 
       <View style={{ paddingHorizontal: 20, paddingBottom: 24, paddingTop: 10, backgroundColor: t.bg, borderTopWidth: 1, borderTopColor: t.border }}>
         {!completo && (
@@ -1715,7 +1715,7 @@ function BuscarIntegrante({ t, onElegir }) {
   };
 
   return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}>
       <View style={{ gap: 14 }}>
         <Field t={t} label="S.B.A. del integrante" placeholder="Número de S.B.A." value={sba} onChange={setSba} keyboardType="number-pad" />
         <Field t={t} label="R.P. del integrante" placeholder="Número de R.P." value={rp} onChange={setRp} keyboardType="number-pad" />
@@ -1764,7 +1764,7 @@ function BuscarIntegrante({ t, onElegir }) {
           </TouchableOpacity>
         ))}
       </View>
-    </ScrollView>
+    </FormScroll>
   );
 }
 

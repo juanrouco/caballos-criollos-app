@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Image, StyleSheet, TextInput, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, Image, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator } from 'react-native';
 import Svg, { Path, Circle, Rect, G } from 'react-native-svg';
 import { withAlpha, HORSE_HEAD, fonts } from './theme';
 
@@ -154,6 +154,31 @@ export function Field({ t, label, placeholder, value, onChange, secureTextEntry,
         />
       </View>
     </View>
+  );
+}
+
+// El ScrollView de una pantalla con campos. Sin esto el teclado se dibuja
+// ENCIMA del contenido: en iOS un ScrollView no se entera de que apareció, así
+// que el campo que se está escribiendo puede quedar tapado y no hay forma de
+// subirlo. `automaticallyAdjustKeyboardInsets` le suma al final el alto del
+// teclado, y con ese espacio iOS sube solo el campo enfocado. (En Android no
+// hace falta: el `resize` por defecto de Expo achica la ventana y el scroll
+// queda igual de alto que acá.)
+//
+// Los otros dos son de la misma familia: `keyboardShouldPersistTaps="handled"`
+// hace que el primer toque ya apriete el botón en vez de gastarse en cerrar el
+// teclado, y `keyboardDismissMode="interactive"` lo baja arrastrando.
+export function FormScroll({ children, ...rest }) {
+  return (
+    <ScrollView
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
+      keyboardDismissMode="interactive"
+      showsVerticalScrollIndicator={false}
+      {...rest}
+    >
+      {children}
+    </ScrollView>
   );
 }
 

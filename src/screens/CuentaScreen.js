@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Linking } from 'react-native';
-import { Icon, Card, Divider, Field, Boton, F } from '../components';
+import { Icon, Card, Divider, Field, Boton, FormScroll, F } from '../components';
 import { withAlpha } from '../theme';
 import { useAuth } from '../AuthContext';
 import { fetchPerfil, mapPerfil, OLVIDO_CLAVE_URL } from '../api';
@@ -119,7 +119,7 @@ function LoginView({ t, login, avisoInicial, onInteract }) {
   const editar = (set) => (v) => { set(v); if (error) { setError(null); onInteract?.(); } };
 
   return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}>
       <Text style={{ fontFamily: F.body, fontSize: 13.5, color: t.textMute, lineHeight: 20, marginBottom: 22 }}>
         Ingresá con las mismas credenciales que usás en caballoscriollos.com.
       </Text>
@@ -153,7 +153,7 @@ function LoginView({ t, login, avisoInicial, onInteract }) {
       <Text style={{ fontFamily: F.body, fontSize: 11.5, color: t.textDim, lineHeight: 17, textAlign: 'center', marginTop: 4 }}>
         El recupero se hace en el sitio: te llega un mail con un link que vence en una hora.
       </Text>
-    </ScrollView>
+    </FormScroll>
   );
 }
 
@@ -286,7 +286,7 @@ function ClaveView({ t, cambiarClave, onOk, onSesionPerdida }) {
   const editar = (set) => (v) => { set(v); if (error) setError(null); };
 
   return (
-    <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <FormScroll contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}>
       <Text style={{ fontFamily: F.body, fontSize: 13.5, color: t.textMute, lineHeight: 20, marginBottom: 22 }}>
         La clave nueva vale para la app y para el sitio. Al cambiarla se cierran las sesiones de la app en todos tus teléfonos.
       </Text>
@@ -304,7 +304,7 @@ function ClaveView({ t, cambiarClave, onOk, onSesionPerdida }) {
       <Text style={{ fontFamily: F.body, fontSize: 11.5, color: t.textDim, lineHeight: 17, marginTop: 16 }}>
         Desde que la cambiás acá, la app distingue mayúsculas y minúsculas en tu clave.
       </Text>
-    </ScrollView>
+    </FormScroll>
   );
 }
 
