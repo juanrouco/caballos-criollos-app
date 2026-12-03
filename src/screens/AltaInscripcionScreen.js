@@ -990,6 +990,15 @@ function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onParchear, onSegu
 
   const algoElegido = !!sel.morfologia || !!sel.tipoAptitud || sel.pruebas.length > 0;
 
+  // Toda prueba funcional es montada, así que a cabestro no se ofrece ninguna.
+  // El corte lo hace la app porque la API no: A3 arma las pruebas con
+  // PruebasEventoPorEvento($IdEvento, $Sexo) y la presentación sólo le sirve
+  // para la categoría morfológica, de modo que las manda igual. Cambiar la
+  // presentación ya limpia `sel.pruebas` (ver PasoAnimal), así que acá no
+  // queda ninguna elegida de antes.
+  const cabestro = sel.presentacion === 'C';
+  const pruebas = cabestro ? [] : opciones.pruebas;
+
   // Cómo nombrar una prueba en los avisos: con la categoría cuando hay varias
   // elegidas de la misma prueba, porque si no no se sabe a cuál le falta algo.
   const rotulo = (p) => (
@@ -1049,9 +1058,19 @@ function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onParchear, onSegu
         onJinete={() => onJinete({ tipo: 'tipoAptitud' })}
       />
 
-      <SectionLabel t={t} style={{ marginTop: 26 }}>Pruebas</SectionLabel>
+      {/* El rótulo se va con la lista cuando no hay nada que mostrar ni que
+          explicar: un animal a cabestro en un evento que tampoco tiene
+          funcionales. */}
+      {(!cabestro || opciones.pruebas.length > 0) && (
+        <SectionLabel t={t} style={{ marginTop: 26 }}>Pruebas</SectionLabel>
+      )}
+      {cabestro && opciones.pruebas.length > 0 && (
+        <Text style={{ fontFamily: F.body, fontSize: 12.5, color: t.textDim, marginHorizontal: 20, lineHeight: 18 }}>
+          Las pruebas funcionales son todas montadas, y este animal va a cabestro. Para inscribirlo a alguna, cambiá la presentación a Montado.
+        </Text>
+      )}
       <View style={{ marginHorizontal: 20, gap: 14 }}>
-        {opciones.pruebas.map((p) => {
+        {pruebas.map((p) => {
           const entradaDe = (catId) => sel.pruebas.find((x) => x.prueba === p.id && x.categoria === catId);
           // Una prueba con una sola categoría se dibuja en UNA línea: el nombre
           // de la prueba hace de etiqueta del checkbox. Varias de esas

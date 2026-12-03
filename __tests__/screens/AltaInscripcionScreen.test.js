@@ -68,14 +68,16 @@ const EQUIPO = {
 const renderAlta = (onSalir = jest.fn(), onHecho = jest.fn()) =>
   render(<AltaInscripcionScreen t={T} topInset={0} onSalir={onSalir} onHecho={onHecho} />);
 
-// Lleva el asistente hasta la pantalla de participación.
+// Lleva el asistente hasta la pantalla de participación. Va montado porque es
+// la única presentación que ofrece pruebas funcionales, y casi todo lo que se
+// prueba desde acá pasa por ellas.
 async function hastaParticipacion(utils) {
   fireEvent.press(await utils.findByText('Expo Palermo 2026'));
   fireEvent.changeText(await utils.findByLabelText('S.B.A.'), '123456');
   fireEvent.press(utils.getByText('Hembra'));
   fireEvent.press(utils.getByText('Buscar'));
   fireEvent.press(await utils.findByText('LA ÑANDÚ'));
-  fireEvent.press(await utils.findByText('Cabestro'));
+  fireEvent.press(await utils.findByText('Montado'));
   fireEvent.press(utils.getByText('Continuar'));
   fireEvent.press(await utils.findByLabelText('Cabaña'));
   fireEvent.press(await utils.findByText('LA ESTANCIA'));
@@ -1347,7 +1349,7 @@ describe('AltaInscripcionScreen — confirmación', () => {
       evento: 9059001,
       animal: { tabla: 'IdExis', id: 9059010 },
       sexo: 2,
-      presentacion: 'C',
+      presentacion: 'M',
       cabania: 'LA ESTANCIA',
       provincia: 'Córdoba',
       localidad: 'Jesús María',
@@ -1878,12 +1880,12 @@ describe('AltaInscripcionScreen — volver y cambiar el animal', () => {
     expect(await utils.findByText('Falta el jinete de tipo y aptitud, el jinete de Rienda.')).toBeTruthy();
 
     await volverAlAnimal(utils);
-    // Montado: con esta presentación el evento no tiene categoría de T&A.
+    // Cabestro: con esta presentación el evento no tiene categoría de T&A.
     api.fetchOpcionesAlta.mockResolvedValue({
       ...OPCIONES,
       tipo_aptitud: { categoria: null, habilitada: true },
     });
-    fireEvent.press(await utils.findByText('Montado'));
+    fireEvent.press(await utils.findByText('Cabestro'));
     await hastaParticipacionDeNuevo(utils);
 
     expect(utils.getByText('Este evento no tiene una categoría para este animal.')).toBeTruthy();
@@ -1898,10 +1900,72 @@ describe('AltaInscripcionScreen — volver y cambiar el animal', () => {
     expect(await utils.findByText('Falta el jinete de Rienda.')).toBeTruthy();
 
     await volverAlAnimal(utils);
-    fireEvent.press(await utils.findByText('Cabestro'));
+    fireEvent.press(await utils.findByText('Montado'));
     await hastaParticipacionDeNuevo(utils);
 
     expect(utils.getByText('Falta el jinete de Rienda.')).toBeTruthy();
+  });
+});
+
+// Toda prueba funcional es montada, así que a cabestro no se ofrece ninguna.
+// El corte lo hace la app: A3 arma las pruebas por sexo y manda las mismas con
+// cualquier presentación.
+describe('AltaInscripcionScreen — a cabestro no hay pruebas funcionales', () => {
+  const AVISO = 'Las pruebas funcionales son todas montadas, y este animal va a cabestro. '
+    + 'Para inscribirlo a alguna, cambiá la presentación a Montado.';
+
+  async function hastaParticipacionCabestro(utils) {
+    fireEvent.press(await utils.findByText('Expo Palermo 2026'));
+    fireEvent.changeText(await utils.findByLabelText('S.B.A.'), '123456');
+    fireEvent.press(utils.getByText('Hembra'));
+    fireEvent.press(utils.getByText('Buscar'));
+    fireEvent.press(await utils.findByText('LA ÑANDÚ'));
+    fireEvent.press(await utils.findByText('Cabestro'));
+    fireEvent.press(utils.getByText('Continuar'));
+    fireEvent.press(await utils.findByLabelText('Cabaña'));
+    fireEvent.press(await utils.findByText('LA ESTANCIA'));
+    fireEvent.changeText(utils.getByLabelText('Provincia'), 'Córdoba');
+    fireEvent.changeText(utils.getByLabelText('Localidad'), 'Jesús María');
+    fireEvent.press(utils.getByText('Continuar'));
+    return utils.findByText('Morfología');
+  }
+
+  test('las pruebas que trae el evento no se listan, y se explica por qué', async () => {
+    const utils = renderAlta();
+    await hastaParticipacionCabestro(utils);
+
+    // Las dos que A3 devuelve igual para este animal.
+    expect(utils.queryByLabelText('Rienda · Mayor')).toBeNull();
+    expect(utils.queryByLabelText('Paleteada · Mayor')).toBeNull();
+    expect(utils.getByText(AVISO)).toBeTruthy();
+  });
+
+  test('montado las vuelve a ofrecer', async () => {
+    // El corte es por presentación: el animal y el evento son los mismos.
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    expect(utils.getByLabelText('Rienda · Mayor')).toBeTruthy();
+    expect(utils.queryByText(AVISO)).toBeNull();
+  });
+
+  test('morfología se sigue ofreciendo', async () => {
+    // El cabestro no se queda sin nada que elegir: lo suyo es la morfología.
+    const utils = renderAlta();
+    await hastaParticipacionCabestro(utils);
+    fireEvent.press(utils.getByText('No participa'));
+
+    expect(await utils.findByText('Participa — Potrancas')).toBeTruthy();
+  });
+
+  test('si el evento tampoco tiene pruebas, no queda ni el rótulo ni el aviso', async () => {
+    // Nada que explicar: no se las escondió la presentación.
+    api.fetchOpcionesAlta.mockResolvedValue({ ...OPCIONES, pruebas: [] });
+    const utils = renderAlta();
+    await hastaParticipacionCabestro(utils);
+
+    expect(utils.queryByText('Pruebas')).toBeNull();
+    expect(utils.queryByText(AVISO)).toBeNull();
   });
 });
 
