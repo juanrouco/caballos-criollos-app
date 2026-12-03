@@ -39,6 +39,11 @@ export function Icon({ name, size = 20, color = '#000', stroke = 1.8 }) {
     // Carnet: la tarjeta apaisada, la foto a la izquierda y dos renglones.
     case 'carnet': return <Svg {...p}><Rect x="2" y="5" width="20" height="14" rx="2" /><Circle cx="8" cy="11" r="2" /><Path d="M5 16c.6-1.3 1.7-2 3-2s2.4.7 3 2" /><Path d="M15 10h4M15 14h3" /></Svg>;
     case 'logout': return <Svg {...p}><Path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3" /><Path d="m16 17 5-5-5-5" /><Path d="M21 12H9" /></Svg>;
+    // El ojo de ver/ocultar la clave. El tachado es el MISMO ojo con la barra
+    // encima y los párpados cortados donde ella pasa: si fuera otro dibujo, el
+    // botón parecería cambiar de función en vez de cambiar de estado.
+    case 'eye': return <Svg {...p}><Path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6z" /><Circle cx="12" cy="12" r="3" /></Svg>;
+    case 'eyeOff': return <Svg {...p}><Path d="M3 3l18 18" /><Path d="M10.7 6.2A10.6 10.6 0 0 1 12 6c6.4 0 10 6 10 6a18.4 18.4 0 0 1-3.2 3.8" /><Path d="M6.7 8A18.4 18.4 0 0 0 2 12s3.6 6 10 6a10.3 10.3 0 0 0 4-.8" /><Path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></Svg>;
     default: return null;
   }
 }
@@ -133,6 +138,11 @@ export function SectionLabel({ children, t, style }) {
 // encuentran, y por donde un lector de pantalla lo anuncia.
 export function Field({ t, label, placeholder, value, onChange, secureTextEntry, autoComplete, keyboardType, onSubmitEditing }) {
   const filled = !!String(value ?? '').trim();
+  // Ver lo que se escribió en una clave. Se tipea a ciegas, en un teléfono y
+  // con autocorrector apagado: sin esto, errarle una letra se paga volviendo a
+  // escribir todo. Arranca siempre oculto, y el estado es de ESTE campo: en
+  // «Cambiar la clave» hay tres, y destapar uno no destapa los otros.
+  const [visible, setVisible] = React.useState(false);
   return (
     <View>
       <Text style={{ fontSize: 10, color: t.textMute, letterSpacing: 1.6, textTransform: 'uppercase', fontFamily: fonts.bodyBold, marginBottom: 6 }}>{label}</Text>
@@ -142,7 +152,7 @@ export function Field({ t, label, placeholder, value, onChange, secureTextEntry,
           onChangeText={onChange}
           placeholder={placeholder}
           placeholderTextColor={t.textDim}
-          secureTextEntry={secureTextEntry}
+          secureTextEntry={secureTextEntry && !visible}
           autoCapitalize="none"
           autoCorrect={false}
           autoComplete={autoComplete}
@@ -152,6 +162,20 @@ export function Field({ t, label, placeholder, value, onChange, secureTextEntry,
           accessibilityLabel={label}
           style={{ flex: 1, paddingVertical: 11, color: t.text, fontFamily: fonts.body, fontSize: 14 }}
         />
+        {/* El label va en el accessibilityLabel porque en «Cambiar la clave»
+            hay tres de estos botones juntos y «Ver la clave» a secas no diría
+            cuál. En minúscula para que se lea como una frase. */}
+        {!!secureTextEntry && (
+          <TouchableOpacity
+            onPress={() => setVisible((v) => !v)}
+            accessibilityLabel={`${visible ? 'Ocultar' : 'Ver'} ${String(label ?? '').toLowerCase()}`}
+            accessibilityRole="button"
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={{ paddingVertical: 11 }}
+          >
+            <Icon name={visible ? 'eyeOff' : 'eye'} size={18} color={t.textMute} />
+          </TouchableOpacity>
+        )}
       </View>
     </View>
   );
