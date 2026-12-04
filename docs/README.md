@@ -1018,8 +1018,13 @@ La key `rodeos.pruebas[]` agrupa por prueba + categoría. Cada prueba expone su 
 - **Vacas**: array de 12 `(int|null)` por día (`dia1` = Vaca1..Vaca12, `dia2` = Vaca13..Vaca24). `null` significa "vaca todavía no procesada"; `0` es una vaca corrida con cero puntos. Los desempates van en `extras` (`vaca25` = primer desempate, `vaca26` y `vaca27` = adicionales) y también pueden ser `null`.
 - **Totales** (`totales.dia1`, `dia2`, `total_handicap_*`, `total_c_*`): `(float|null)`. Pueden traer decimales porque la morfología (paso 0.25) suma al total. Los puestos, handicaps (`h*`) y desempates son enteros; `morfologia_1` / `morfologia_2` son float.
 - **`ultima_dia1` / `ultima_dia2`**: número de la última vaca **del día** (1..12) con dato no-null. Por ej. `ultima_dia2 = 4` significa que el día 2 se procesaron hasta la Vaca16 (la 4ta del día). `null` si todavía no se cargó ninguna en ese día. No incluye los desempates (vaca25/26/27).
-- **Puestos** (`puesto`, `puesto_dia1`, `puesto_dia2`): la base guarda el puesto de **cada día por separado** (`puesto_dia1` = `Puesto`/`PuestoHandicap`/`PuestoC`, `puesto_dia2` = los `*2`); no guarda el acumulado. Fuera de `Clasificatoria` y `CopaEspecial`, **`puesto.general` es el puesto final** por la suma de los dos días (`totales.dia1 + totales.dia2`, sin handicap, como la clasificación de logros), con desempate por `desempate_dia2` y después `desempate_dia1`; las yuntas iguales en los tres comparten puesto (1, 1, 2). Con el día 2 sin cargar la suma es `dia1` y coincide con el puesto guardado, salvo que ese puesto esté desordenado contra `Total` (lo guarda el admin). Si la base no tiene puesto del día 1 (`puesto_dia1.general` en `null`: el admin no calculó puestos), `puesto.general` también sale `null`, como antes. `puesto.handicap` y `puesto.c` siguen siendo los del día 1. En `Clasificatoria` y `CopaEspecial`, `puesto` es igual a `puesto_dia1`.
+- **Puestos** (`puesto`, `puesto_dia1`, `puesto_dia2`): la base guarda el puesto de **cada día por separado** (`puesto_dia1` = `Puesto`/`PuestoHandicap`/`PuestoC`, `puesto_dia2` = los `*2`); no guarda el acumulado. Fuera de `Clasificatoria` y `CopaEspecial`, **`puesto.general` es el puesto final** por la suma de los dos días (`totales.dia1 + totales.dia2`, sin handicap, como la clasificación de logros; en la categoría handicap, ver abajo), con desempate por `desempate_dia2` y después `desempate_dia1`; las yuntas iguales en los tres comparten puesto (1, 1, 2). Con el día 2 sin cargar la suma es `dia1` y coincide con el puesto guardado, salvo que ese puesto esté desordenado contra `Total` (lo guarda el admin). Si la base no tiene puesto del día 1 (`puesto_dia1.general` en `null`: el admin no calculó puestos), `puesto.general` también sale `null`, como antes. `puesto.handicap` y `puesto.c` siguen siendo los del día 1. En `Clasificatoria` y `CopaEspecial`, `puesto` es igual a `puesto_dia1`.
 - **CopaEspecial**: solo un día, sin handicap ni Total C. En esas yuntas, los campos `dia2`, `total_handicap_*`, `total_c_*`, `desempate_dia2`, `vacas.dia2`, `vacas.extras.vaca26`, `vacas.extras.vaca27`, `puesto_dia2`, `puesto.handicap` / `puesto.c` y los `handicaps.h*` salen en `null`. `handicaps` **siempre viene como objeto** (nunca `null`): en CopaEspecial los `h*` van en `null` pero `morfologia_1` / `morfologia_2` traen valor, porque la morfología sí se puntúa. El cliente discrimina por `clasificacion === "CopaEspecial"`.
+- **Categoría handicap** (`categoria.handicap === true`: la categoría 2 de Rodeos; las demás no cambian en nada). Fuera de `CopaEspecial`:
+  - `totales.dia1` / `totales.dia2` son el **total calculado con handicap** (`TotalHandicap` / `TotalHandicap2`, iguales a `total_handicap_1` / `_2`); `puesto.general` y el orden de las yuntas salen de su suma (en `Clasificatoria`, el orden sigue siendo por número de yunta y `orden` = «N · T. HANDICAP X»).
+  - `totales.sin_handicap` = `{ dia1, dia2 }`: el **total sin handicap** (`Total` / `Total2`, morfología incluida).
+  - `totales.handicap` = `{ dia1, dia2 }`: el **handicap total de la yunta** por día (H1 + H2 / H21 + H22; `null` si no hay ninguno). Salvo los cortes (handicap 30, `Total` 0, o, fuera de SemiFinal/Final, menos de 60 puntos: en esos casos `TotalHandicap` es 0), `sin_handicap - handicap` = `dia1` / `dia2`.
+  - El **handicap de cada jinete** va en `animales[i].handicap` = `{ dia1, dia2 }` (el animal de menor `IdInscripcion` es el 1: `Handicap1`/`Handicap21`; el otro, `Handicap2`/`Handicap22`), y `animales[i].nombre` lleva « (-N)» con el del día 1.
 - **Morfología sin vacas**: si de una yunta solo se cargó la planilla de morfología (ninguna vaca todavía), `totales.dia1` es igual al puntaje de morfología (`morfologia_1 + morfologia_2`) y `vacas.dia1` viene todo en `null`. El día 2 solo suma la morfología si tiene alguna vaca cargada.
 - **Equipo** vs **Equipo2**: `equipo` es el equipo del jinete principal (`IdJinete`), `equipo2` el del jinete secundario (`IdJinete2`). Cualquiera puede ser `null` si la inscripción no tiene equipo cargado.
 - **Orden** de las yuntas dentro de la categoría:
@@ -2044,11 +2049,12 @@ demás el alta queda Titular por default. La API hace lo mismo.
   Rechazada, `4` y `5` Observada por propietario, `6` Observada funcional). **En la práctica el alta da siempre `1`**: los demás
   los pone el admin después, o ya no se producen (el expositor es siempre el dueño).
 - `rechazo_funcional`: `1` si participa en funcionales sin inspección aprobada (la web lo marca igual y la inscripción queda).
-- `precio`: el total que la web calcula en `paso6`; puede ser `null` con un tipo de socio raro (#117). `pruebas[].precio` es el de
-  cada prueba para ese socio; `lista_espera`, si entró en lista de espera.
+- `precio`: el total que la web calcula en `paso6`; es `null` solo si falta el porcentaje de sobretasa de la clave del socio (costo-faltante P-1); una prueba o
+  categoría sin costo cargado vale 0. `pruebas[].precio` es el de cada prueba para ese socio; `lista_espera`, si entró en lista de espera.
 - **Un `201` es un alta confirmada**, siempre. Si después de confirmarla la base no deja leer las pruebas escritas, la respuesta
   sigue siendo `201` con **`pruebas: null`** (y queda una línea en el log de errores de la API): no hay que reintentar, porque
   daría `409`.
+- `a_abonar`: el total del evento **después** de esta alta (ver `GET /inscripciones`). Si no se puede leer, `null` (y una línea en el log): el `201` queda.
 
 **Errores** (siempre con `code`):
 
@@ -2120,6 +2126,24 @@ Los cuatro campos de actor de `tblInscripcionAnimales`, y cuáles habilitan (es 
 - `puede_rehacer`: la ACCC habilitó **rehacer** esa inscripción (una habilitación vigente), el socio es propietario del animal y la
   inscripción no tiene resultados cargados. Son las tres condiciones de la web. La baja misma es otro endpoint (#150).
 - Sin inscripciones: `200` con `{"abiertas": [], "cerradas": []}` (o con los eventos abiertos y listas vacías).
+- Cada elemento de `abiertas` trae además `a_abonar`; las `cerradas`, no.
+
+**`a_abonar`** (costo a abonar, docs/plan-costo-a-abonar.md §2.3; la app todavía no lo pinta): lo que **el usuario del token** debe por el
+evento, sumando **sólo las inscripciones que cargó él** (no las que le aparecen por un propietario vinculado), sin bajas ni rechazadas.
+
+```json
+"a_abonar": {"total": 3500.5, "pagado": 0, "saldo": 3500.5, "en_espera": 1000, "pruebas_en_espera": 1,
+             "a_confirmar": false, "inscripciones": 2, "mostrar": {"saldo": true, "textos": true, "espera": true}}
+```
+
+- Lee el `precio` guardado de cada inscripción. Las pruebas en lista de espera **no suman**: van en `en_espera` (su monto) y `pruebas_en_espera`.
+- `pagado`: lo que la ACCC cargó como pagado (con fecha). `saldo` = `total` − `pagado`, nunca negativo.
+- Una inscripción sin precio (`precio` `null`) cuenta **0** (costo-faltante, decisión del usuario 2026-12-04: NULL = $0 siempre): `total` y
+  `saldo` son siempre números. `a_confirmar` se conserva por compatibilidad y vale **siempre `false`**.
+- **`en_espera: null`**: hay pruebas en espera de antes de la sobretasa, sin precio por prueba; su monto no se conoce
+  (`pruebas_en_espera` sí las cuenta).
+- `mostrar` es la regla de qué pintar, del lado del servidor: el saldo (solo si es > 0), los textos de pago (`GET
+  /inscripciones/datos-pago`) **sólo** con un saldo > 0, y la línea de espera si hay pruebas en espera.
 
 #### `GET /inscripciones/{id:[0-9]+}`
 
@@ -2289,13 +2313,25 @@ Parámetros: —. Devuelve `["LA ESTANCIA", "LA SOÑADA"]`: las cabañas que **e
 
 El valor elegido se manda tal cual en `cabania` del `POST /inscripciones`; la web también guarda recortada la cabaña elegida de la lista. Un valor que en la base estaba con bytes UTF-8 dentro de la columna latin1 se guarda en latin1 **correcto**, así que la fila nueva queda con otros bytes que la vieja (aceptado: D-3 del plan).
 
+#### `GET /inscripciones/datos-pago`
+
+Parámetros: —. Protegido, `Cache-Control: private, no-store`. Devuelve
+`{"mensaje": "…", "datos_bancarios": "Banco X\n- CBU …", "mensaje_html": "<p>…</p>", "datos_bancarios_html": "<p><strong>Banco X</strong></p><ul><li>CBU …</li></ul>", "formato": "html"}`:
+los textos de pago que edita la ACCC en adminexpo (UTF-8). Desde P1 (docs/plan-contabilidad-inscripciones.md §2.4) se editan con formato:
+- `mensaje` y `datos_bancarios` **no cambian de significado**: texto plano con `\n` (los párrafos y `<br>` son saltos, cada ítem de lista empieza con `- `). Quien ya los pintaba como texto sigue igual.
+- `*_html` es el HTML **saneado** en el servidor: solo `p br strong em u ul ol li`, **sin atributos** (sin links ni imágenes); cualquier otra cosa llega escapada como texto (`&lt;script&gt;`). La app lo pinta con un renderer de **lista de etiquetas permitidas** (esas 8, sin atributos, el resto como texto), **nunca** un WebView con el HTML crudo (N-8). Las comillas no van escapadas: el HTML es contenido de elementos, no va en atributos.
+- `formato: "html"` avisa que existen los `*_html`.
+
+Un texto vacío, o sin cargar todavía (o solo párrafos vacíos), es `null` en los dos campos. Se muestran sólo cuando `a_abonar.mostrar.textos`.
+Las cuentas 1278 y 1610 reciben `403 usuario_solo_web`, como las demás lecturas del alta.
+
 #### `GET /inscripciones/animales`
 
 A2. Parámetros: `sba` y/o `rp` (al menos uno), `sexo` 0/1/2, `evento` (opcional). Devuelve `[{id, nombre, sba, rp, sexo, fecha_nacimiento, pelo, propio, ya_inscripto, castrado}]`: los candidatos de paso3 (macho/castrado en Pdre + Extr, hembra en Extr + Exis), sin absorbidos. `ya_inscripto` es `null` sin `evento`. `ya_inscripto` es `true` también con una inscripción rechazada en el evento (#189). `castrado` (bool, siempre presente) = el animal figura en `tblCastrados` con el SBA/RP **de su registro** (no los buscados): es el hecho del `422 SexoCastrado`, que el POST emite solo si además se eligió `sexo` 1. No depende del `sexo` de la consulta, que sigue siendo eco.
 
 #### `GET /inscripciones/eventos/{id}/opciones`
 
-A3. Parámetros: `animal`, `sexo` 0/1/2, `presentacion` C/M. Devuelve `{morfologia: {categoria: {id, nombre} | null, habilitada}, tipo_aptitud: {…}, pruebas: [{prueba: {id, nombre}, modalidad: individual | yunta | equipo, categorias: [{id, nombre, propia, habilitada, cupo, ocupacion, lista_espera, unidad}]}]}` (`unidad` sólo en yunta y equipo; ver abajo): lo que paso5 ofrece para ese animal. No reemplaza al POST: «habilitada» acá y un `422` después pueden coexistir (otoño, concurrencia del cupo).
+A3. Parámetros: `animal`, `sexo` 0/1/2, `presentacion` C/M. Devuelve `{morfologia: {categoria: {id, nombre} | null, habilitada}, tipo_aptitud: {…}, pruebas: [{prueba: {id, nombre}, modalidad: individual | yunta | equipo, categorias: [{id, nombre, propia, habilitada, cupo, ocupacion, lista_espera, unidad}]}]}` (`unidad` solo en yunta y equipo; ver abajo): lo que paso5 ofrece para ese animal. No reemplaza al POST: «habilitada» acá y un `422` después pueden coexistir (otoño, concurrencia del cupo).
 
 `propia`: `true` = la categoría tiene su propio SI/NO y se puede elegir junto con otras de la misma prueba; `false` = va en el grupo común de la prueba, que admite **una**. Es **el mismo valor** que usa el `POST /inscripciones` para el `422` `PruebaCategoriaUnica` (la misma función del núcleo), y **depende del evento** (la prueba `2` es propia sólo en el `2130`).
 
@@ -2669,8 +2705,13 @@ Pagar la cuota de un jinete (anual o semestral) o su registro en un evento, con 
 web** (`expositores_jinetes_pagar_do.php`): la misma fila en `tblJinetesPagos`, los mismos precios (`tblJinetesCostos`, que se editan
 en adminexpo), la misma cuenta de MP y el mismo webhook, que es el que acredita. Plan: `docs/plan-pagos-jinetes.md`.
 
-Las cinco rutas son protegidas (`Authorization: Bearer <access_token>`) y responden con `Cache-Control: private, no-store`. Antes de
-todo, igual que el alta de inscripción:
+Las siete rutas son protegidas (`Authorization: Bearer <access_token>`) y responden con `Cache-Control: private, no-store`:
+
+- `POST /pagos/jinetes/buscar`, `GET /pagos/jinetes/{id}`, `POST /pagos` y `GET /pagos/{id}`: el pago (plan `docs/plan-pagos-jinetes.md`);
+- `GET /pagos`: los pagos del usuario (Pieza P);
+- `POST /pagos/jinetes/no-vigentes` y `POST /pagos/jinetes/vigentes`: las listas del padrón (piezas N y V).
+
+Antes de todo, igual que el alta de inscripción:
 
 | status | `code` | cuándo |
 |---|---|---|
@@ -2680,9 +2721,10 @@ todo, igual que el alta de inscripción:
 | `503` | `base_no_disponible` | la base no responde |
 
 Se puede pagar por **cualquier jinete validado** (como en la web), y el pago queda a nombre del usuario que lo crea. Lo que se expone
-del jinete es nombre, apellido y "vigente hasta": **nunca** el documento ni el monto del saldo a favor (el `409 tiene_saldo_a_favor` de
-`POST /pagos` indica que existe). **La app nunca manda un monto**: lo pone
-el servidor, y un `monto`, `Total` o `unit_price` en el body se ignora.
+del jinete es, como mucho, nombre, apellido y "vigente hasta" (la lista de vigentes, ni eso: solo nombre y apellido): **nunca** el
+documento ni el monto del saldo a favor (el `409 tiene_saldo_a_favor` de `POST /pagos` indica que existe). Las dos listas son del
+padrón entero, como en la web; `GET /pagos`, en cambio, solo trae los pagos del usuario del token. **La app nunca manda un monto**: lo
+pone el servidor, y un `monto`, `Total` o `unit_price` en el body se ignora.
 
 **El flujo en la app:**
 1. `POST /pagos` y abrir `checkout_url` en el navegador (`Linking.openURL`).
@@ -2788,17 +2830,53 @@ El estado de un pago. **Sólo el usuario que lo creó**: el de otro da 404, igua
 {"id": 812, "estado": "acreditado", "concepto": "evento", "monto": 15000,
  "jinete": {"id": 123, "nombre": "Juan", "apellido": "Pérez"},
  "evento": {"id": 3260, "denominacion": "Exposición …"},
- "vigente_hasta": null, "fecha": "2026-12-01 10:15:00", "fecha_acreditacion": "2026-12-01 10:16:30"}
+ "vigente_hasta": null, "fecha": "2026-12-01 10:15:00", "fecha_acreditacion": "2026-12-01 10:16:30",
+ "forma_pago": "mercado_pago", "operacion_mp": "1234567890"}
 ```
 
 - `estado`: `pendiente`, `acreditado` o `anulado`. Un pago rechazado en MP sigue `pendiente`: en el checkout se puede reintentar con
   otro medio, o pedir otro `POST /pagos`.
+- `forma_pago` y `operacion_mp` (Pieza P, `docs/plan-app-tanda3.md` §3): se agregaron al final; las claves de arriba no cambiaron.
+  - `forma_pago`: `mercado_pago`, `transferencia`, `deposito`, `efectivo`, `tarjeta`, `debito`, `saldo_a_favor`, u `otra_<n>` si es otro valor.
+  - `operacion_mp`: el número de operación del comprobante de Mercado Pago (string de dígitos). Solo en un pago `acreditado` por
+    `mercado_pago`; en cualquier otro, `null`.
+- `fecha_acreditacion`: en los pagos de Mercado Pago **anteriores a dic-2026** suele ser la fecha de la última notificación de MP (unos
+  17 días después), no la de la aprobación. Desde dic-2026 es la de la aprobación.
 - `vigente_hasta`: la del pago (anual o semestral); `null` en uno por evento.
 - `evento`: `null` si no es por evento.
 
 | status | `code` | cuándo |
 |---|---|---|
 | `404` | `pago_inexistente` | no existe, o es de otro usuario |
+
+#### `GET /pagos`
+
+Los pagos que **hizo el usuario del token** (Pieza P, `docs/plan-app-tanda3.md` §3), los más nuevos primero, de a 20. Protegida, con el
+mismo 401/403/503 y `Cache-Control: private, no-store`. Ningún parámetro cambia de quién son: el usuario sale solo del token.
+
+`?pagina=N`: entero de 1 a 1000 (default 1). Otra cosa (`0`, `abc`, `1.5`, vacío) es `400` `entrada_invalida` con `campo: "pagina"`. Una
+página más allá de la última devuelve `pagos: []` con el `total`.
+
+`?estado=pendiente|acreditado|anulado`, opcional: solo los pagos con ese estado (`docs/plan-pagos-estado.md`). Es el mismo `estado` del
+ítem, así que `acreditado` incluye los facturados. `pendiente` también oculta los de más de 7 días (ver abajo), así que cada estado es un
+subconjunto del listado sin filtro. `total` cuenta con el filtro, y se combina con `pagina`. Otro valor, vacío, en mayúsculas, con espacios,
+varios separados por coma o como array (`?estado[]=…`) es `400` `entrada_invalida` con `campo: "estado"`; si `pagina` también está mal, el
+error es el de `pagina`. La clave repetida sin `[]` (`?estado=a&estado=b`) la resuelve PHP: vale la última.
+
+```json
+{"pagina": 1, "por_pagina": 20, "total": 37,
+ "pagos": [{"id": 812, "fecha": "2026-12-01 10:15:00", "estado": "acreditado", "concepto": "evento", "forma_pago": "mercado_pago",
+            "monto": 15000, "jinete": {"id": 123, "nombre": "Juan", "apellido": "Pérez"},
+            "evento": {"id": 3260, "denominacion": "Exposición …"}, "vigente_hasta": null, "operacion_mp": "1234567890"}]}
+```
+
+- **Cuáles**: los creados por el usuario, desde la app o desde la web. No están los que cargó la Asociación sin usuario.
+- **Pendientes viejos**: un pago `pendiente` de hace más de 7 días no se lista (un checkout que no se terminó). Si Mercado Pago lo
+  acredita después, vuelve a aparecer como `acreditado`.
+- `estado`, `concepto`, `monto`, `jinete`, `evento`, `vigente_hasta`, `forma_pago` y `operacion_mp`: igual que en `GET /pagos/{id}`.
+  El `estado` es el de la Asociación tal cual (un pago anulado y vuelto a acreditar por la Asociación se ve `acreditado`).
+- `fecha_acreditacion`: solo en `GET /pagos/{id}`.
+- Sin documento, saldo ni la preferencia de Mercado Pago.
 
 **Configuración del servidor.** El token y la URL de Mercado Pago son los de la web: `Config::MercadoPagoAccessToken` y
 `Config::MercadoPagoUrlApi` del `class.config.php` del sitio. Sólo para los tests, `API_MP_ACCESS_TOKEN` y `API_MP_URL` ganan sobre él
@@ -2841,6 +2919,23 @@ sin ese header (o con un body que no es un objeto JSON) se ignora y responde la 
 |---|---|---|
 | `200` | — | la página; `jinetes` vacía si no hay |
 | `400` | `entrada_invalida` (`campo`: `apellido`, `nombre` o `pagina`) | un texto que no es string o pasa de 64 caracteres; `pagina` que no es un entero de 1 a 1000 |
+
+#### `POST /pagos/jinetes/vigentes`
+
+Los jinetes **al día** (plan `docs/plan-app-tanda3.md` §1, Pieza V): la lista «Jinetes Vigentes» de la web
+(`expositores_jinetes.php?Pago=1`), del padrón entero, no solo los del usuario. La gemela de `no-vigentes`: protegida, la misma entrada
+(`apellido`, `nombre`, `pagina`), la misma página de a 20, el mismo orden y los mismos errores; no escribe nada.
+
+```json
+{"pagina": 1, "por_pagina": 20, "total": 2261,
+ "jinetes": [{"id": 123, "nombre": "Juan", "apellido": "Gómez"}]}
+```
+
+- **Quién está**: validado y (socio, bonificado, menor de 13 años, o con el vencimiento hoy o después), con la fecha de hoy en Buenos
+  Aires. Es la rama `Pago = 1` de `Jinetes::ParseFilter`, la de la web.
+- **El que vence hoy está en las dos listas** (esta y `no-vigentes`), igual que en la web. Fuera de ese día, cada validado está en una sola.
+- Cada jinete es **solo** `{id, nombre, apellido}`: sin vencimiento (hay fechas centinela), sin documento y sin el motivo de la
+  exención (socio, bonificado o menor).
 
 ### Alta de jinete (Pieza J)
 

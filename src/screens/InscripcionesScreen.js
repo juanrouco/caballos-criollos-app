@@ -12,6 +12,11 @@ import {
 import { textoErrorBaja, textoUsuario } from '../erroresInscripcion';
 import { descargarArchivo, compartirArchivo } from '../descargas';
 import AltaInscripcionScreen from './AltaInscripcionScreen';
+import HtmlSimple from '../HtmlSimple';
+import BloquePago, { colorEstadoPago } from '../BloquePago';
+import {
+  formatPesos, nombreEstadoPago, saldoDelEvento, textoEspera,
+} from '../pagoInscripcion';
 
 // Sección "Mis inscripciones": las del socio logueado, su detalle y el
 // certificado. Overlay del menú lateral, así que recibe t / topInset / onBack
@@ -194,6 +199,7 @@ function ListaView({ t, recarga, onAbrir }) {
                 Cierra el {formatDate(g.evento.inscripcionHasta)}
               </Text>
             )}
+            <PagoDelEvento t={t} grupo={g} />
             <View style={{ gap: 10, marginTop: 10 }}>
               {g.inscripciones.map((i) => <FilaInscripcion key={i.id} t={t} i={i} onPress={() => onAbrir(i.id)} />)}
             </View>
@@ -243,6 +249,15 @@ function FilaInscripcion({ t, i, conEvento, onPress }) {
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
           {i.estadoNombre && <Chip t={t} label={i.estadoNombre} />}
+          {/* El costo y el estado del pago, al lado del estado de la
+              inscripción. Sin `pago` no hay nada que abonar y no se pinta un
+              «$ 0», que haría buscar un pago inexistente. */}
+          {i.pago && Number.isFinite(i.pago.importe) && (
+            <Chip t={t} label={formatPesos(i.pago.importe)} mono />
+          )}
+          {i.pago && !!nombreEstadoPago(i.pago) && (
+            <Chip t={t} label={nombreEstadoPago(i.pago)} color={colorEstadoPago(t, i.pago)} />
+          )}
           {i.morfologia && <Chip t={t} label="Morfología" />}
           {i.pruebas.map((p, n) => <Chip key={n} t={t} label={p.nombre || 'Prueba'} />)}
         </View>
@@ -251,12 +266,79 @@ function FilaInscripcion({ t, i, conEvento, onPress }) {
   );
 }
 
-function Chip({ t, label }) {
+// `color` lo usa el estado de pago, que no es del color del acento: lo vencido
+// va en rojo y lo cobrado en verde. `mono` es para los importes.
+function Chip({ t, label, color, mono }) {
+  const c = color || t.accent;
   return (
-    <View style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 7, backgroundColor: withAlpha(t.accent, 0.13) }}>
-      <Text style={{ fontFamily: F.bodyMed, fontSize: 10.5, color: t.accent }}>{label}</Text>
+    <View style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 7, backgroundColor: withAlpha(c, 0.13) }}>
+      <Text style={{ fontFamily: mono ? F.mono : F.bodyMed, fontSize: 10.5, color: c }}>{label}</Text>
     </View>
   );
+}
+
+// Lo que el socio debe por el evento entero y cómo pagarlo. Son datos del
+// grupo, no de una inscripción: el backend manda el total una vez por evento,
+// y los textos de pago también (sólo si alguna de las inscripciones los
+// necesita).
+//
+// Los textos van plegados: son dos párrafos largos y acá hay un evento por
+// bloque. El botón queda siempre montado —es lo que alcanza VoiceOver— y dice
+// si está abierto.
+function PagoDelEvento({ t, grupo }) {
+  const [abierto, setAbierto] = React.useState(false);
+  const importes = grupo.inscripciones.map((i) => i.pago?.importe);
+  const saldo = saldoDelEvento(grupo.aAbonar, importes);
+  const espera = textoEspera(grupo.aAbonar);
+  const textos = grupo.datosPago;
+  if (!Number.isFinite(saldo) && !espera && !textos) return null;
+
+  return (
+    <View style={{ marginTop: 10 }}>
+      {Number.isFinite(saldo) && (
+        <Text style={{ fontFamily: F.bodyMed, fontSize: 12.5, color: t.text }}>
+          Total a abonar por el evento: <Text style={{ fontFamily: F.mono }}>{formatPesos(saldo)}</Text>
+        </Text>
+      )}
+      {!!espera && (
+        <Text style={{ fontFamily: F.body, fontSize: 11.5, color: t.textMute, lineHeight: 17, marginTop: 4 }}>{espera}</Text>
+      )}
+      {!!textos && (
+        <>
+          <TouchableOpacity
+            onPress={() => setAbierto((v) => !v)}
+            accessibilityRole="button"
+            accessibilityLabel={abierto ? 'Ocultar cómo pagar' : 'Ver cómo pagar'}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, alignSelf: 'flex-start' }}
+          >
+            <Icon name={abierto ? 'chevronUp' : 'chevronDown'} size={14} color={t.accent} />
+            <Text style={{ fontFamily: F.bodyMed, fontSize: 12.5, color: t.accent }}>Cómo pagar</Text>
+          </TouchableOpacity>
+          {abierto && (
+            <Card t={t} style={{ padding: 14, marginTop: 8 }}>
+              {!!(textos.mensajeHtml || textos.mensaje) && (
+                <TextoDePago t={t} html={textos.mensajeHtml} plano={textos.mensaje} />
+              )}
+              {!!(textos.datosBancariosHtml || textos.datosBancarios) && (
+                <>
+                  <Text style={{ fontFamily: F.bodyMed, fontSize: 11, color: t.textMute, letterSpacing: 0.4, marginTop: 12, marginBottom: 7 }}>
+                    DATOS PARA LA TRANSFERENCIA
+                  </Text>
+                  <TextoDePago t={t} html={textos.datosBancariosHtml} plano={textos.datosBancarios} />
+                </>
+              )}
+            </Card>
+          )}
+        </>
+      )}
+    </View>
+  );
+}
+
+function TextoDePago({ t, html, plano }) {
+  if (html) return <HtmlSimple html={html} t={t} />;
+  if (!plano) return null;
+  return <Text style={{ fontFamily: F.body, fontSize: 13, color: t.text, lineHeight: 20 }}>{plano}</Text>;
 }
 
 // ── Detalle ────────────────────────────────────────────────────────
@@ -321,6 +403,11 @@ function DetalleView({ t, id, onCertificado, onBajaHecha, onSubvista }) {
           {dato.evento.nombre}{dato.evento.fecha ? ` · ${formatDate(dato.evento.fecha)}` : ''}
         </Text>
       )}
+
+      {/* El pago primero: es lo que el socio vino a ver si le falta hacer. En
+          el detalle el backend manda los textos completos (el listado los
+          manda una vez por evento), así que acá van los datos bancarios. */}
+      <BloquePago t={t} pago={dato.pago} textos={dato.pago?.textos} style={{ marginTop: 18 }} />
 
       <Card t={t} style={{ marginTop: 18 }}>
         <Dato t={t} label="Estado" value={dato.estadoNombre} />

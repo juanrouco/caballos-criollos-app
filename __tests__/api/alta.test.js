@@ -178,6 +178,43 @@ describe('mappers del alta', () => {
   test('un precio null no se convierte en cero', () => {
     expect(mapAltaCreada({ inscripcion: { id: 1, precio: null, pruebas: [] } }).precio).toBeNull();
   });
+
+  test('el 201 trae el pago con sus textos y el total del evento', () => {
+    // Pieza B-1 del plan del backend: el importe de ESTA inscripción, su
+    // estado, su vencimiento y los textos para transferir.
+    const a = mapAltaCreada({
+      inscripcion: {
+        id: 185901, estado: 1, estado_nombre: 'Definitiva', precio: 125500.5, pruebas: [],
+        pago: {
+          importe: 125500.5, en_espera: 0, estado: 'pendiente', estado_nombre: 'Pendiente - vence el 13/12/2026',
+          vence: '2026-12-13', pagado: null,
+          textos: {
+            origen: 'global', formato: 'html',
+            mensaje: 'Transferí a la cuenta de la ACCC.', datos_bancarios: 'Banco Nación\n- CBU 123',
+            mensaje_html: '<p>Transferí a la cuenta de la ACCC.</p>',
+            datos_bancarios_html: '<p><strong>Banco Nación</strong></p><ul><li>CBU 123</li></ul>',
+          },
+        },
+        a_abonar: { total: 125500.5, pagado: 0, saldo: 125500.5, en_espera: 0, pruebas_en_espera: 0, inscripciones: 1, mostrar: { saldo: true, textos: true, espera: false } },
+      },
+    });
+    expect(a.pago).toMatchObject({
+      importe: 125500.5, estado: 'pendiente', estadoNombre: 'Pendiente - vence el 13/12/2026', vence: '2026-12-13', pagado: null,
+    });
+    expect(a.pago.textos.datosBancariosHtml).toContain('<strong>Banco Nación</strong>');
+    expect(a.aAbonar).toMatchObject({ saldo: 125500.5, mostrar: { saldo: true, textos: true, espera: false } });
+  });
+
+  test('sin nada que abonar el pago es null, y eso no es un pago de cero', () => {
+    // R-2 del plan: sin costo, reemplazo, anulada o rechazada no mandan `pago`.
+    const a = mapAltaCreada({ inscripcion: { id: 1, precio: 0, pruebas: [], pago: null, a_abonar: null } });
+    expect(a.pago).toBeNull();
+    expect(a.aAbonar).toBeNull();
+  });
+
+  test('un 201 de la API vieja, sin pago, no rompe', () => {
+    expect(mapAltaCreada({ inscripcion: { id: 1, precio: 300, pruebas: [] } }).pago).toBeNull();
+  });
 });
 
 describe('requests del alta', () => {

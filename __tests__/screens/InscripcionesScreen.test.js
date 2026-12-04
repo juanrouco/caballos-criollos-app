@@ -543,3 +543,152 @@ describe('InscripcionesScreen — eliminar una inscripción', () => {
     expect(await utils.findByText(/sólo desde caballoscriollos\.com/)).toBeTruthy();
   });
 });
+
+// El costo de la inscripción y su estado de pago (plan del backend
+// `docs/plan-pago-en-alta.md`, piezas B-2 y B-3). El `pago` es de cada
+// inscripción; el total del evento y los textos para transferir son del grupo.
+describe('InscripcionesScreen — el costo y el estado del pago', () => {
+  const PAGO = {
+    importe: 1255.5, en_espera: 0, estado: 'pendiente', estado_nombre: 'Pendiente - vence el 13/12/2026',
+    vence: '2026-12-13', pagado: null,
+  };
+  const TEXTOS = {
+    origen: 'global', formato: 'html',
+    mensaje: 'Transferí a la cuenta de la ACCC.', datos_bancarios: 'Banco Nación - CBU 2850100',
+    mensaje_html: '<p>Transferí a la cuenta de la ACCC.</p>',
+    datos_bancarios_html: '<p><strong>Banco Nación</strong></p><ul><li>CBU 2850100</li></ul>',
+  };
+  const grupo = (extra) => ({
+    abiertas: [{
+      evento: { id: 1201, nombre: 'Expo Palermo 2026', inscripcion_hasta: '2026-07-01' },
+      inscripciones: [{ ...INSCRIPCION, id: 185901, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' }, pago: PAGO }],
+      ...extra,
+    }],
+    cerradas: [],
+  });
+
+  beforeEach(async () => {
+    await SecureStore.setItemAsync('auth.sesion', JSON.stringify(SESION));
+  });
+
+  test('el importe y el estado del pago van al lado del estado de la inscripción', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo());
+    const { findByText, getByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(getByText('Definitiva')).toBeTruthy();            // el estado de la inscripción
+    expect(getByText('$ 1.255,50')).toBeTruthy();            // el costo
+    expect(getByText('Pendiente - vence el 13/12/2026')).toBeTruthy();   // el estado del pago
+  });
+
+  test('una inscripción pagada lo dice, con el texto del servidor', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo({
+      inscripciones: [{ ...INSCRIPCION, id: 185901, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' },
+        pago: { ...PAGO, estado: 'pagada', estado_nombre: 'Pago', pagado: 1255.5, vence: null } }],
+    }));
+    const { findByText, getByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(getByText('Pago')).toBeTruthy();
+    expect(getByText('$ 1.255,50')).toBeTruthy();
+  });
+
+  test('sin nada que abonar no se pinta un «$ 0»', async () => {
+    // `pago: null` es justamente el caso de costo 0: no hay que pagarle nada a
+    // la ACCC, y un importe en cero haría buscar un pago que no existe.
+    api.fetchInscripciones.mockResolvedValue(grupo({
+      inscripciones: [{ ...INSCRIPCION, id: 185901, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' }, pago: null }],
+    }));
+    const { findByText, queryByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(queryByText('$ 0,00')).toBeNull();
+    expect(queryByText('Cómo pagar')).toBeNull();
+  });
+
+  test('el total del evento se muestra cuando dice más que los importes de las filas', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo({
+      inscripciones: [
+        { ...INSCRIPCION, id: 185901, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' }, pago: PAGO },
+        { ...INSCRIPCION, id: 185902, animal: { ...INSCRIPCION.animal, nombre: 'EL OMBÚ' }, pago: PAGO },
+      ],
+      a_abonar: { total: 2511, pagado: 0, saldo: 2511, en_espera: 0, pruebas_en_espera: 0, inscripciones: 2, mostrar: { saldo: true, textos: true, espera: false } },
+    }));
+    const { findByText, getByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(getByText('$ 2.511,00')).toBeTruthy();
+    expect(getByText(/Total a abonar por el evento/)).toBeTruthy();
+  });
+
+  test('con una sola inscripción el total no se repite', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo({
+      a_abonar: { total: 1255.5, pagado: 0, saldo: 1255.5, en_espera: 0, pruebas_en_espera: 0, inscripciones: 1, mostrar: { saldo: true, textos: false, espera: false } },
+    }));
+    const { findByText, queryByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(queryByText(/Total a abonar por el evento/)).toBeNull();
+  });
+
+  test('los datos bancarios están plegados y se abren desde el listado', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo({
+      a_abonar: { total: 1255.5, pagado: 0, saldo: 1255.5, en_espera: 0, pruebas_en_espera: 0, inscripciones: 1, mostrar: { saldo: true, textos: true, espera: false } },
+      datos_pago: TEXTOS,
+    }));
+    const { findByText, getByText, queryByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(queryByText('CBU 2850100')).toBeNull();
+    fireEvent.press(getByText('Cómo pagar'));
+    expect(getByText('Transferí a la cuenta de la ACCC.')).toBeTruthy();
+    expect(getByText('DATOS PARA LA TRANSFERENCIA')).toBeTruthy();
+    expect(getByText('Banco Nación')).toBeTruthy();   // el <strong> del HTML saneado
+    expect(getByText('CBU 2850100')).toBeTruthy();
+  });
+
+  test('la lista de espera se avisa con lo que no suma', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo({
+      a_abonar: { total: 1255.5, pagado: 0, saldo: 1255.5, en_espera: 1000, pruebas_en_espera: 1, inscripciones: 1, mostrar: { saldo: true, textos: false, espera: true } },
+    }));
+    const { findByText, getByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(getByText(/1 prueba en lista de espera por \$ 1\.000,00/)).toBeTruthy();
+  });
+
+  test('el detalle muestra el importe, el estado y los datos para transferir', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo());
+    api.fetchInscripcion.mockResolvedValue({
+      inscripcion: { ...INSCRIPCION, id: 185901, pago: { ...PAGO, textos: TEXTOS } },
+    });
+    const { findByText, getByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    fireEvent.press(getByText('LA TROPILLA'));
+    await findByText('Pruebas');
+    expect(getByText('A ABONAR')).toBeTruthy();
+    expect(getByText('$ 1.255,50')).toBeTruthy();
+    expect(getByText('Pendiente - vence el 13/12/2026')).toBeTruthy();
+    expect(getByText('Transferí a la cuenta de la ACCC.')).toBeTruthy();
+    expect(getByText('CBU 2850100')).toBeTruthy();
+  });
+
+  test('una pagada no pide transferir, aunque el servidor mande los textos', async () => {
+    // `hayQuePagar` decide: los textos sólo van en los estados donde la ACCC
+    // está esperando la plata.
+    api.fetchInscripciones.mockResolvedValue(grupo());
+    api.fetchInscripcion.mockResolvedValue({
+      inscripcion: { ...INSCRIPCION, id: 185901, pago: { ...PAGO, estado: 'pagada', estado_nombre: 'Pago', pagado: 1255.5, textos: TEXTOS } },
+    });
+    const { findByText, getByText, queryByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    fireEvent.press(getByText('LA TROPILLA'));
+    await findByText('Pruebas');
+    expect(getByText('IMPORTE')).toBeTruthy();
+    expect(queryByText('DATOS PARA LA TRANSFERENCIA')).toBeNull();
+  });
+
+  test('un detalle sin pago no muestra el bloque', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo());
+    api.fetchInscripcion.mockResolvedValue({ inscripcion: { ...INSCRIPCION, id: 185901, pago: null } });
+    const { findByText, getByText, queryByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    fireEvent.press(getByText('LA TROPILLA'));
+    await findByText('Pruebas');
+    expect(queryByText('A ABONAR')).toBeNull();
+    expect(queryByText('IMPORTE')).toBeNull();
+  });
+});

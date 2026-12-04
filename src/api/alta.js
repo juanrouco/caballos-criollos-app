@@ -15,6 +15,9 @@
 
 import { apiGetAuth, apiPostAuth } from './client';
 import { fixCp1252 } from '../format';
+// `pago` y `a_abonar` del 201 tienen el mismo shape que en el listado: el
+// mapper es el de inscripciones.js, no una copia.
+import { mapPagoInscripcion, mapAbonar } from './inscripciones';
 
 const texto = (s) => (s ? fixCp1252(String(s)) : null);
 
@@ -373,8 +376,16 @@ export function mapAltaCreada(r) {
     estado: i.estado,
     estadoNombre: texto(i.estado_nombre),
     rechazoFuncional: !!i.rechazo_funcional,
-    // Puede ser null con un tipo de socio raro: la pantalla no muestra "0".
+    // El precio guardado. Es null sólo si falta el porcentaje de sobretasa de
+    // la clave del socio; una prueba sin costo cargado vale 0. No se muestra:
+    // lo que el socio tiene que pagar es `pago`, abajo.
     precio: i.precio ?? null,
+    // El costo de ESTA inscripción con su estado, vencimiento y los textos de
+    // pago (mensaje + datos bancarios). `null` cuando no hay nada que abonar.
+    pago: mapPagoInscripcion(i.pago),
+    // Y el total del evento después de esta alta. `null` si el backend no lo
+    // pudo leer: el alta se hizo igual.
+    aAbonar: mapAbonar(i.a_abonar),
     // null cuando la lectura posterior al alta falló; el alta se hizo igual.
     pruebas: Array.isArray(i.pruebas)
       ? i.pruebas.map((p) => ({

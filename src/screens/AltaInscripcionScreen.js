@@ -13,6 +13,8 @@ import {
   crearEquipo, mapEquipoCreado, integranteAPayload,
 } from '../api';
 import HtmlBody from '../HtmlBody';
+import BloquePago from '../BloquePago';
+import { saldoDelEvento, textoEspera } from '../pagoInscripcion';
 import PagoJineteScreen from './PagoJineteScreen';
 import AltaJineteScreen from './AltaJineteScreen';
 
@@ -2143,11 +2145,30 @@ function PasoListo({ t, resultado, onCerrar }) {
         )}
       </View>
 
-      {/* El comprobante no muestra importes. El 201 los trae, pero el precio
-          de la base no es el que el socio termina pagando (las tarifas del
-          evento viven en el texto de la alerta y las sobretasas dependen de la
-          categoría de socio), así que mostrarlo confunde más de lo que ayuda.
-          La lista de espera sí se avisa: cambia si corre o no. */}
+      {/* Lo que hay que abonar y cómo. El importe es el que informa la API
+          (`pago`), que es el que la ACCC va a cobrar; el `precio` suelto de
+          cada prueba sigue sin mostrarse, que es dato de la base y no una
+          tarifa. Si no hay nada que pagar, el bloque no se pinta: lo dice la
+          línea de abajo. */}
+      <BloquePago
+        t={t}
+        pago={resultado?.pago}
+        textos={resultado?.pago?.textos}
+        saldoEvento={saldoDelEvento(resultado?.aAbonar, [resultado?.pago?.importe])}
+        espera={textoEspera(resultado?.aAbonar)}
+        style={{ marginTop: 4 }}
+      />
+
+      {/* Sin costo se dice con palabras. Se exige el `precio` en 0 y no sólo la
+          ausencia de `pago`: un backend viejo tampoco manda `pago`, y ahí
+          callar es mejor que afirmar que no se debe nada. */}
+      {!resultado?.pago && resultado?.precio === 0 && (
+        <Text style={{ fontFamily: F.body, fontSize: 12.5, color: t.textMute, lineHeight: 18, marginTop: 16 }}>
+          No hay nada que abonar a la ACCC por esta inscripción.
+        </Text>
+      )}
+
+      {/* La lista de espera se avisa: cambia si la prueba corre o no. */}
       {(resultado?.pruebas || []).some((p) => p.listaEspera) && (
         <Text style={{ fontFamily: F.body, fontSize: 12.5, color: t.textMute, lineHeight: 18, marginTop: 16 }}>
           Alguna de las pruebas quedó en lista de espera: el lugar lo confirma la organización.

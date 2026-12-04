@@ -35,6 +35,76 @@ export function bajaInscripcion(id) {
 
 const texto = (s) => (s ? fixCp1252(String(s)) : null);
 
+// Un importe de la API a número, o null. Vienen en pesos con centavos
+// (`125500.5`), no en centavos.
+const monto = (v) => {
+  if (v === null || v === undefined) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+// Los dos textos de pago que edita la ACCC en adminexpo. Vienen en dos
+// formatos: texto plano con `\n` y HTML saneado (ocho etiquetas, sin
+// atributos). La app pinta el HTML con `HtmlSimple` y se queda con el plano
+// como respaldo —y para quien no pueda pintar formato—; el `formato: 'html'`
+// del contrato sólo avisa que los `*_html` existen.
+//
+// El texto plano pasa por `texto()` para el arreglo de cp1252, pero el HTML
+// no: `fixCp1252` colapsa los espacios, y en el HTML eso es del renderer.
+export function mapTextosPago(x) {
+  if (!x) return null;
+  const html = (v) => (v ? String(v) : null);
+  const r = {
+    mensaje: texto(x.mensaje),
+    datosBancarios: texto(x.datos_bancarios),
+    mensajeHtml: html(x.mensaje_html),
+    datosBancariosHtml: html(x.datos_bancarios_html),
+  };
+  // Un texto sin cargar es null en los dos campos: si no quedó nada, no hay
+  // textos que mostrar y la pantalla no abre el bloque.
+  return (r.mensaje || r.datosBancarios || r.mensajeHtml || r.datosBancariosHtml) ? r : null;
+}
+
+// `pago` de una inscripción (plan del backend `docs/plan-pago-en-alta.md`
+// B-1/B-2/B-3). `null` es «no hay nada que mostrar»: sin costo, un reemplazo,
+// o anulada / rechazada. `textos` sólo viene en el 201 del alta y en el
+// detalle; en el listado los textos van una vez por evento, en el grupo.
+export function mapPagoInscripcion(p) {
+  if (!p) return null;
+  return {
+    importe: monto(p.importe),
+    enEspera: monto(p.en_espera),
+    estado: p.estado || null,
+    // La redacción es del servidor, con el monto y la fecha ya formateados.
+    estadoNombre: texto(p.estado_nombre),
+    vence: p.vence || null,
+    pagado: monto(p.pagado),
+    textos: mapTextosPago(p.textos),
+  };
+}
+
+// `a_abonar` del grupo: lo que el socio debe por el evento entero, sumando
+// sólo las inscripciones que cargó él. `mostrar` es la regla del servidor de
+// qué pintar, y la pantalla la respeta en vez de recalcularla.
+// `a_confirmar` se ignora a propósito: el contrato dice que se conserva por
+// compatibilidad y que vale siempre false.
+export function mapAbonar(a) {
+  if (!a) return null;
+  return {
+    total: monto(a.total),
+    pagado: monto(a.pagado),
+    saldo: monto(a.saldo),
+    enEspera: monto(a.en_espera),
+    pruebasEnEspera: monto(a.pruebas_en_espera),
+    inscripciones: monto(a.inscripciones),
+    mostrar: {
+      saldo: !!a?.mostrar?.saldo,
+      textos: !!a?.mostrar?.textos,
+      espera: !!a?.mostrar?.espera,
+    },
+  };
+}
+
 function mapAnimal(a) {
   if (!a) return null;
   return {
@@ -86,6 +156,7 @@ export function mapInscripcion(i) {
     cabania: texto(i.cabania),
     puedeBaja: !!i.puede_baja,
     puedeRehacer: !!i.puede_rehacer,
+    pago: mapPagoInscripcion(i.pago),
     unidadesRelacionadas: mapUnidades(i.unidades_relacionadas),
   };
 }
@@ -135,6 +206,11 @@ export function mapListado(r) {
             inscripcionHasta: g?.evento?.inscripcion_hasta || null,
           },
           inscripciones: Array.isArray(g?.inscripciones) ? g.inscripciones.map(mapInscripcion) : [],
+          // El total del evento y los textos de pago son del grupo, no de cada
+          // inscripción: el backend los manda una sola vez y sólo si alguna de
+          // las inscripciones los necesita.
+          aAbonar: mapAbonar(g?.a_abonar),
+          datosPago: mapTextosPago(g?.datos_pago),
         }))
       : [],
     cerradas: Array.isArray(r?.cerradas) ? r.cerradas.map(mapInscripcion) : [],

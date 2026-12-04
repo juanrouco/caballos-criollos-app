@@ -1515,15 +1515,78 @@ describe('AltaInscripcionScreen — confirmación', () => {
     });
   });
 
-  test('un 201 muestra el número de inscripción, sin importes', async () => {
-    // El 201 trae `precio`, pero el comprobante no lo muestra: el precio de la
-    // base no es el que el socio termina pagando.
+  test('un 201 sin `pago` muestra el número de inscripción y ningún importe', async () => {
+    // El `precio` del 201 es el de la base y no se muestra nunca: lo que el
+    // socio tiene que pagar es `pago`, y acá la API no lo mandó (sin costo, o
+    // un backend viejo).
     const utils = renderAlta();
     await hastaConfirmar(utils);
     fireEvent.press(utils.getByText('Confirmar inscripción'));
     expect(await utils.findByText('Inscripción N° 185901')).toBeTruthy();
     expect(utils.getByText('Definitiva')).toBeTruthy();
     expect(utils.queryByText('$ 2151')).toBeNull();
+    expect(utils.queryByText(/\$/)).toBeNull();
+    // Con `precio` 2151 tampoco se afirma que no hay nada que abonar: no se
+    // sabe, y decirlo sería mentir.
+    expect(utils.queryByText(/No hay nada que abonar/)).toBeNull();
+  });
+
+  test('con costo, el comprobante dice cuánto es y cómo transferir', async () => {
+    api.crearInscripcion.mockResolvedValue({
+      inscripcion: {
+        id: 185904, estado: 1, estado_nombre: 'Definitiva', precio: 125500.5, pruebas: [],
+        pago: {
+          importe: 125500.5, en_espera: 0, estado: 'pendiente', estado_nombre: 'Pendiente - vence el 13/12/2026',
+          vence: '2026-12-13', pagado: null,
+          textos: {
+            origen: 'global', formato: 'html',
+            mensaje: 'Transferí a la cuenta de la ACCC.', datos_bancarios: 'Banco Nación - CBU 2850100',
+            mensaje_html: '<p>Transferí a la cuenta de la ACCC.</p>',
+            datos_bancarios_html: '<p><strong>Banco Nación</strong></p><ul><li>CBU 2850100</li></ul>',
+          },
+        },
+        a_abonar: { total: 125500.5, pagado: 0, saldo: 125500.5, en_espera: 0, pruebas_en_espera: 0, inscripciones: 1, mostrar: { saldo: true, textos: true, espera: false } },
+      },
+    });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+    fireEvent.press(utils.getByText('Confirmar inscripción'));
+    expect(await utils.findByText('Inscripción N° 185904')).toBeTruthy();
+    expect(utils.getByText('A ABONAR')).toBeTruthy();
+    expect(utils.getByText('$ 125.500,50')).toBeTruthy();
+    expect(utils.getByText('Pendiente - vence el 13/12/2026')).toBeTruthy();
+    expect(utils.getByText('Transferí a la cuenta de la ACCC.')).toBeTruthy();
+    expect(utils.getByText('DATOS PARA LA TRANSFERENCIA')).toBeTruthy();
+    expect(utils.getByText('CBU 2850100')).toBeTruthy();
+    // Con una sola inscripción, el total del evento repetiría el importe.
+    expect(utils.queryByText(/pendientes en total/)).toBeNull();
+  });
+
+  test('con otra inscripción en el mismo evento, también el total pendiente', async () => {
+    api.crearInscripcion.mockResolvedValue({
+      inscripcion: {
+        id: 185905, estado: 1, estado_nombre: 'Definitiva', precio: 1000, pruebas: [],
+        pago: { importe: 1000, en_espera: 0, estado: 'pendiente', estado_nombre: 'Pendiente', vence: null, pagado: null, textos: null },
+        a_abonar: { total: 2500, pagado: 0, saldo: 2500, en_espera: 0, pruebas_en_espera: 0, inscripciones: 2, mostrar: { saldo: true, textos: true, espera: false } },
+      },
+    });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+    fireEvent.press(utils.getByText('Confirmar inscripción'));
+    await utils.findByText('Inscripción N° 185905');
+    // El monto va en la misma línea, así que la frase entera lo lleva adentro.
+    expect(utils.getByText(/Por este evento tenés \$ 2\.500,00 pendientes en total/)).toBeTruthy();
+  });
+
+  test('sin costo se dice con palabras, no con un cero', async () => {
+    api.crearInscripcion.mockResolvedValue({
+      inscripcion: { id: 185906, estado: 1, estado_nombre: 'Definitiva', precio: 0, pruebas: [], pago: null, a_abonar: null },
+    });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+    fireEvent.press(utils.getByText('Confirmar inscripción'));
+    await utils.findByText('Inscripción N° 185906');
+    expect(utils.getByText('No hay nada que abonar a la ACCC por esta inscripción.')).toBeTruthy();
     expect(utils.queryByText(/\$/)).toBeNull();
   });
 

@@ -16,6 +16,8 @@ export function Icon({ name, size = 20, color = '#000', stroke = 1.8 }) {
     case 'arrow': return <Svg {...p}><Path d="M9 6l6 6-6 6" /></Svg>;
     case 'arrowL': return <Svg {...p}><Path d="M15 6l-6 6 6 6" /></Svg>;
     case 'arrowUR': return <Svg {...p}><Path d="M7 17 17 7M9 7h8v8" /></Svg>;
+    case 'chevronDown': return <Svg {...p}><Path d="M6 9l6 6 6-6" /></Svg>;
+    case 'chevronUp': return <Svg {...p}><Path d="M6 15l6-6 6 6" /></Svg>;
     case 'pdf': return <Svg {...p}><Path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /><Path d="M14 3v6h6" /><Path d="M9 13h6M9 17h4" /></Svg>;
     case 'calendar': return <Svg {...p}><Rect x="3" y="5" width="18" height="16" rx="2" /><Path d="M3 10h18M8 3v4M16 3v4" /></Svg>;
     case 'pin': return <Svg {...p}><Path d="M12 21s7-6.5 7-12a7 7 0 0 0-14 0c0 5.5 7 12 7 12z" /><Circle cx="12" cy="9" r="2.5" /></Svg>;

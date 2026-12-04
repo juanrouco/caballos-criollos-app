@@ -1,4 +1,7 @@
-import { mapListado, mapInscripcion, mapCertificado, mapBaja, descargarCertificadoPdf } from '../../src/api/inscripciones';
+import {
+  mapListado, mapInscripcion, mapCertificado, mapBaja, descargarCertificadoPdf,
+  mapPagoInscripcion, mapAbonar, mapTextosPago,
+} from '../../src/api/inscripciones';
 import { API_BASE } from '../../src/api/client';
 import { setSession, clearSession } from '../../src/api/session';
 
@@ -192,5 +195,92 @@ describe('mapBaja', () => {
     expect(mapBaja({ rehacer: 1 }).rehacer).toBe(false);
     expect(mapBaja({}).id).toBeNull();
     expect(mapBaja(undefined).unidadesRelacionadas).toEqual([]);
+  });
+});
+
+// El costo de la inscripción (plan del backend `docs/plan-pago-en-alta.md`).
+// Son tres datos con tres alcances distintos: `pago` es de la inscripción,
+// `a_abonar` y `datos_pago` son del evento.
+describe('el pago', () => {
+  const PAGO = {
+    importe: 1255.5, en_espera: 0, estado: 'pendiente', estado_nombre: 'Pendiente - vence el 13/12/2026',
+    vence: '2026-12-13', pagado: null,
+  };
+
+  test('mapPagoInscripcion pasa el importe, el estado, el vencimiento y lo pagado', () => {
+    expect(mapPagoInscripcion(PAGO)).toEqual({
+      importe: 1255.5, enEspera: 0, estado: 'pendiente', estadoNombre: 'Pendiente - vence el 13/12/2026',
+      vence: '2026-12-13', pagado: null, textos: null,
+    });
+  });
+
+  test('un cero es un cero y no un «no informado»', () => {
+    expect(mapPagoInscripcion({ ...PAGO, en_espera: 0, pagado: 0 })).toMatchObject({ enEspera: 0, pagado: 0 });
+  });
+
+  test('null es «no hay nada que mostrar», no un pago de cero', () => {
+    // R-2: sin costo, reemplazo, anulada o rechazada.
+    expect(mapPagoInscripcion(null)).toBeNull();
+    expect(mapPagoInscripcion(undefined)).toBeNull();
+  });
+
+  test('los textos vienen en los dos formatos y el HTML no se toca', () => {
+    // El plano pasa por el arreglo de cp1252; el HTML no, porque ese colapsa
+    // espacios y en el HTML eso es del renderer.
+    const r = mapTextosPago({
+      origen: 'global', formato: 'html',
+      mensaje: 'Transferí  a la ACCC', datos_bancarios: 'Banco Nación\n- CBU 123',
+      mensaje_html: '<p>Transferí  a la ACCC</p>', datos_bancarios_html: '<p><strong>Banco</strong></p>',
+    });
+    expect(r.mensaje).toBe('Transferí a la ACCC');
+    expect(r.mensajeHtml).toBe('<p>Transferí  a la ACCC</p>');
+    expect(r.datosBancariosHtml).toBe('<p><strong>Banco</strong></p>');
+  });
+
+  test('un texto sin cargar no abre el bloque', () => {
+    // La API manda null en los dos campos cuando el admin no cargó nada.
+    expect(mapTextosPago({ mensaje: null, datos_bancarios: null, mensaje_html: null, datos_bancarios_html: null })).toBeNull();
+    expect(mapTextosPago(null)).toBeNull();
+  });
+
+  test('mapAbonar respeta el `mostrar` del servidor', () => {
+    expect(mapAbonar({
+      total: 3500.5, pagado: 0, saldo: 3500.5, en_espera: 1000, pruebas_en_espera: 1,
+      a_confirmar: false, inscripciones: 2, mostrar: { saldo: true, textos: true, espera: true },
+    })).toEqual({
+      total: 3500.5, pagado: 0, saldo: 3500.5, enEspera: 1000, pruebasEnEspera: 1, inscripciones: 2,
+      mostrar: { saldo: true, textos: true, espera: true },
+    });
+  });
+
+  test('un a_abonar sin `mostrar` no pinta nada por error', () => {
+    expect(mapAbonar({ total: 0, saldo: 0 }).mostrar).toEqual({ saldo: false, textos: false, espera: false });
+  });
+
+  test('el listado trae el pago en cada inscripción y el total y los textos en el grupo', () => {
+    const r = mapListado({
+      abiertas: [{
+        evento: { id: 1201, nombre: 'Expo Palermo 2026', inscripcion_hasta: '2026-07-01' },
+        inscripciones: [{ ...INSCRIPCION, pago: PAGO }],
+        a_abonar: { total: 2511, pagado: 0, saldo: 2511, en_espera: 0, pruebas_en_espera: 0, inscripciones: 2, mostrar: { saldo: true, textos: true, espera: false } },
+        datos_pago: { origen: 'global', formato: 'html', mensaje: 'Transferí', datos_bancarios: 'CBU 123', mensaje_html: '<p>Transferí</p>', datos_bancarios_html: '<p>CBU 123</p>' },
+      }],
+      cerradas: [{ ...INSCRIPCION, pago: { ...PAGO, estado: 'pagada', estado_nombre: 'Pago', pagado: 1255.5 } }],
+    });
+    expect(r.abiertas[0].inscripciones[0].pago).toMatchObject({ importe: 1255.5, estado: 'pendiente' });
+    expect(r.abiertas[0].aAbonar).toMatchObject({ saldo: 2511 });
+    expect(r.abiertas[0].datosPago).toMatchObject({ mensajeHtml: '<p>Transferí</p>' });
+    // Las cerradas no traen a_abonar, pero sí el pago de cada una.
+    expect(r.cerradas[0].pago).toMatchObject({ estado: 'pagada', pagado: 1255.5 });
+  });
+
+  test('un listado de la API vieja, sin pago ni a_abonar, no rompe', () => {
+    const r = mapListado({
+      abiertas: [{ evento: { id: 1201, nombre: 'Expo' }, inscripciones: [INSCRIPCION] }],
+      cerradas: [INSCRIPCION],
+    });
+    expect(r.abiertas[0].aAbonar).toBeNull();
+    expect(r.abiertas[0].datosPago).toBeNull();
+    expect(r.abiertas[0].inscripciones[0].pago).toBeNull();
   });
 });
