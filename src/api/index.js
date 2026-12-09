@@ -25,6 +25,8 @@ export {
   crearInscripcion, animalAPayload, companieroAPayload, integranteAPayload,
   mapEventoAlta, mapAlertas, mapAnimalAlta, mapOpciones, mapJinete, mapAltaCreada,
   mapYuntaCandidato, mapEquipo, mapEquipoCreado,
+  cotizarInscripcion, cuerpoCotizacion, mapCotizacion, propietarioDelAnimal,
+  fetchCostosEvento, mapCostos, precioDe,
 } from './alta';
 export {
   buscarJinetePago, fetchOpcionesPago, crearPago, fetchPago, esperarAcreditacion,

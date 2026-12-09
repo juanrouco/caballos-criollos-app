@@ -24,6 +24,18 @@ jest.mock('../../src/api', () => {
     companieroAPayload: alta.companieroAPayload,
     integranteAPayload: alta.integranteAPayload,
     crearInscripcion: jest.fn(),
+    // El resumen cotiza antes de confirmar: la ficha del animal da el número
+    // de propietario y con eso se pide el precio.
+    fetchAnimal: jest.fn(),
+    cotizarInscripcion: jest.fn(),
+    cuerpoCotizacion: alta.cuerpoCotizacion,
+    mapCotizacion: alta.mapCotizacion,
+    propietarioDelAnimal: alta.propietarioDelAnimal,
+    // Y la participación muestra el costo de cada opción, por el mismo camino:
+    // la ficha del animal da el propietario y con eso se piden los costos.
+    fetchCostosEvento: jest.fn(),
+    mapCostos: alta.mapCostos,
+    precioDe: alta.precioDe,
     fetchAnimalPedigree: jest.fn(),
     fetchAlertasAlta: jest.fn(),
     fetchCabanias: jest.fn(),
@@ -67,6 +79,29 @@ const OPCIONES = {
       categorias: [{ id: 12, nombre: 'Mayor', habilitada: true, cupo: 30, ocupacion: 12, lista_espera: false }] },
     { prueba: { id: 2, nombre: 'Paleteada' }, modalidad: 'yunta',
       categorias: [{ id: 7, nombre: 'Mayor', habilitada: true, cupo: 20, ocupacion: 1, lista_espera: false }] },
+  ],
+};
+
+// La cotización que contesta el servidor por default: el caso de
+// `hastaConfirmar` (sólo morfología), con la tarifa del propietario.
+const COTIZACION = {
+  evento: 9059001, propietario: '4000',
+  tarifa: { clave: 'ACTIVO', porcentaje: 0, texto: 'Socio Activo (por el propietario Nº 4000)' },
+  morfologia: { categoria: 12, precio: 15000 }, tipo_aptitud: null, pruebas: [], total: 15000,
+};
+
+// Los costos del evento para ese propietario: lo que se muestra al lado de
+// cada opción mientras se elige.
+const COSTOS = {
+  evento: 9059001, propietario: '4000',
+  tarifa: { clave: 'ACTIVO', porcentaje: 0, texto: 'Socio Activo (por el propietario Nº 4000)' },
+  morfologia: [{ categoria: { id: 12, nombre: 'Potrancas' }, precio: 15000 }],
+  tipo_aptitud: [],
+  pruebas: [
+    { prueba: { id: 1, nombre: 'Rienda' }, modalidad: 'individual',
+      categorias: [{ id: 12, nombre: 'Mayor', propia: false, precio: 8000 }] },
+    { prueba: { id: 2, nombre: 'Paleteada' }, modalidad: 'yunta',
+      categorias: [{ id: 7, nombre: 'Mayor', propia: false, precio: 12000 }] },
   ],
 };
 
@@ -117,6 +152,11 @@ async function ponerJinete(utils, etiqueta = 'Elegir jinete') {
 
 beforeEach(() => {
   api.fetchEventosAlta.mockReset().mockResolvedValue([EVENTO]);
+  api.fetchAnimal.mockReset().mockResolvedValue(
+    { id: 'exis:9059010', nombre: 'LA ÑANDÚ', propietario: { numero: '4000', nombre: 'LA CABAÑA' } },
+  );
+  api.cotizarInscripcion.mockReset().mockResolvedValue(COTIZACION);
+  api.fetchCostosEvento.mockReset().mockResolvedValue(COSTOS);
   api.buscarAnimalesAlta.mockReset().mockResolvedValue([ANIMAL]);
   api.fetchOpcionesAlta.mockReset().mockResolvedValue(OPCIONES);
   api.buscarJinetes.mockReset().mockResolvedValue([
@@ -2316,5 +2356,213 @@ describe('AltaInscripcionScreen — la yunta y el equipo ya declarados', () => {
       expect(api.fetchEquipos).not.toHaveBeenCalled();
       utils.unmount();
     }
+  });
+});
+
+// El resumen dice cuánto sale la inscripción ANTES de confirmar: la API cotiza
+// la elección con la misma regla con que el alta guarda el precio.
+//
+// Dos cosas que no son estéticas: el número de propietario sale de la ficha del
+// animal (ninguna lectura del alta lo trae), y la cotización NO puede bloquear
+// el alta — si falla, el resumen queda como estaba y se confirma igual.
+describe('AltaInscripcionScreen — costo en el resumen', () => {
+  async function hastaConfirmar(utils) {
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByText('No participa')); // activa morfología
+    await ponerJinete(utils);
+    fireEvent.press(utils.getByText('Continuar'));
+    await utils.findByText('Confirmar inscripción');
+  }
+
+  // Un selector de jinete por participación: se llenan de a uno, porque con
+  // dos elegidas hay dos «Elegir jinete» en pantalla.
+  async function ponerJinetes(utils) {
+    while (utils.queryAllByText('Elegir jinete').length > 0) {
+      fireEvent.press(utils.queryAllByText('Elegir jinete')[0]);
+      await utils.findByLabelText('Apellido');
+      fireEvent.changeText(utils.getByLabelText('Apellido'), 'Gómez');
+      fireEvent.press(utils.getByText('Buscar'));
+      fireEvent.press(await utils.findByText('Gómez Ana'));
+      await utils.findByText('Pruebas');
+    }
+  }
+
+  test('muestra el total y la tarifa con la que se calculó', async () => {
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+
+    expect(await utils.findByText('$ 15.000,00')).toBeTruthy();
+    expect(utils.getByText('Total')).toBeTruthy();
+    // La tarifa explica por qué ese precio y no otro: es la del propietario del
+    // animal, no la de la cuenta.
+    expect(utils.getByText('Socio Activo (por el propietario Nº 4000)')).toBeTruthy();
+  });
+
+  test('cotiza con el propietario de la ficha del animal y la categoría elegida', async () => {
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+    await utils.findByText('$ 15.000,00');
+
+    expect(api.fetchAnimal).toHaveBeenCalledWith('exis:9059010');
+    expect(api.cotizarInscripcion).toHaveBeenCalledWith({
+      evento: 9059001,
+      propietario: '4000',
+      morfologia: { categoria: 12 },
+      tipo_aptitud: null,
+      pruebas: [],
+    });
+  });
+
+  test('con más de una participación muestra el detalle, no sólo el total', async () => {
+    api.cotizarInscripcion.mockResolvedValue({
+      ...COTIZACION,
+      pruebas: [{ prueba: 1, categoria: 12, precio: 8250.5 }],
+      total: 23250.5,
+    });
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByText('No participa'));
+    fireEvent.press(utils.getByLabelText('Rienda · Mayor'));
+    await ponerJinetes(utils);
+    fireEvent.press(utils.getByText('Continuar'));
+    await utils.findByText('Confirmar inscripción');
+
+    expect(await utils.findByText('$ 23.250,50')).toBeTruthy();
+    expect(utils.getByText('$ 15.000,00')).toBeTruthy();
+    expect(utils.getByText('$ 8.250,50')).toBeTruthy();
+    expect(api.cotizarInscripcion).toHaveBeenCalledWith(expect.objectContaining({
+      morfologia: { categoria: 12 },
+      pruebas: [{ prueba: 1, categoria: 12 }],
+    }));
+  });
+
+  test('un total 0 dice que no hay nada que abonar, sin inventar un «$ 0»', async () => {
+    api.cotizarInscripcion.mockResolvedValue({
+      ...COTIZACION, morfologia: { categoria: 12, precio: 0 }, total: 0,
+    });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+
+    expect(await utils.findByText('Sin costo')).toBeTruthy();
+    expect(utils.getByText('No hay nada que abonar a la ACCC')).toBeTruthy();
+    expect(utils.queryByText('Total')).toBeNull();
+  });
+
+  test('sin el porcentaje de la tarifa el importe lo confirma la ACCC', async () => {
+    // Costo-faltante P-1: la API contesta 200 con cada precio y el total en
+    // null. Mostrar «$ 0,00» ahí sería mentir.
+    api.cotizarInscripcion.mockResolvedValue({
+      ...COTIZACION,
+      tarifa: { clave: 'ACTIVO', porcentaje: null, texto: 'Socio Activo' },
+      morfologia: { categoria: 12, precio: null }, total: null,
+    });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+
+    expect(await utils.findByText('Lo confirma la ACCC')).toBeTruthy();
+    expect(utils.queryByText('$ 0,00')).toBeNull();
+  });
+
+  test('si la cotización falla no se muestra costo y la inscripción se confirma igual', async () => {
+    // Es el caso de una API sin la ruta (404) y el de un propietario que no
+    // matchea por texto. El socio no tiene por qué quedarse sin inscribir.
+    api.cotizarInscripcion.mockRejectedValue(new ApiError(404, 'no_encontrada', 'Ruta no encontrada'));
+    api.crearInscripcion.mockResolvedValue({ inscripcion: { id: 7, estado: 1, estado_nombre: 'Definitiva' } });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+
+    expect(utils.queryByText('Costo')).toBeNull();
+    fireEvent.press(utils.getByText('Confirmar inscripción'));
+    expect(await utils.findByText('Inscripción confirmada')).toBeTruthy();
+  });
+
+  test('un animal sin número de propietario no dispara la cotización', async () => {
+    api.fetchAnimal.mockResolvedValue({ id: 'exis:9059010', propietario: null });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+
+    expect(api.cotizarInscripcion).not.toHaveBeenCalled();
+    expect(utils.queryByText('Costo')).toBeNull();
+  });
+
+  test('avisa que la prueba en lista de espera no se suma al importe a abonar', async () => {
+    // El total de la cotización la incluye (no sabe si va a entrar), pero el
+    // `a_abonar` del alta la descuenta: sin el aviso, el número de arriba
+    // parecería lo que hay que pagar.
+    api.fetchOpcionesAlta.mockResolvedValue({
+      ...OPCIONES,
+      pruebas: [{ prueba: { id: 5, nombre: 'Freno de Oro' }, modalidad: 'individual',
+        categorias: [{ id: 50, nombre: 'Mayor', habilitada: true, cupo: 10, ocupacion: 10, lista_espera: true }] }],
+    });
+    api.cotizarInscripcion.mockResolvedValue({
+      ...COTIZACION, morfologia: null, pruebas: [{ prueba: 5, categoria: 50, precio: 9000 }], total: 9000,
+    });
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByLabelText('Freno de Oro · Mayor'));
+    await ponerJinetes(utils);
+    fireEvent.press(utils.getByText('Continuar'));
+    await utils.findByText('Confirmar inscripción');
+
+    expect(await utils.findByText(
+      'La prueba en lista de espera está incluida en el total: no se suma al importe a abonar hasta que la organización confirme el lugar.',
+    )).toBeTruthy();
+  });
+});
+
+describe('AltaInscripcionScreen — costo de cada opción al elegir', () => {
+  test('muestra lo que cuesta cada participación al lado de cada una', async () => {
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    // Morfología, y cada categoría de cada prueba, con su precio para el
+    // propietario del animal: antes se veía recién en el resumen.
+    expect(await utils.findByText('$ 15.000,00')).toBeTruthy();
+    expect(utils.getByText('$ 8.000,00')).toBeTruthy();
+    expect(utils.getByText('$ 12.000,00')).toBeTruthy();
+  });
+
+  test('los costos se piden con el propietario de la ficha del animal', async () => {
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    await utils.findByText('$ 15.000,00');
+
+    expect(api.fetchAnimal).toHaveBeenCalledWith('exis:9059010');
+    expect(api.fetchCostosEvento).toHaveBeenCalledWith(9059001, '4000');
+  });
+
+  test('una opción sin costo no muestra nada, ni «$ 0,00»', async () => {
+    api.fetchCostosEvento.mockResolvedValue({
+      ...COSTOS,
+      morfologia: [{ categoria: { id: 12 }, precio: 0 }],
+      // Sin precio calculado: falta el porcentaje de la tarifa.
+      pruebas: [{ prueba: { id: 1 }, categorias: [{ id: 12, precio: null }] }],
+    });
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    expect(utils.queryByText('$ 0,00')).toBeNull();
+    expect(utils.queryByText('$ 15.000,00')).toBeNull();
+    expect(utils.queryByText('$ 8.000,00')).toBeNull();
+  });
+
+  test('sin número de propietario no se piden costos y el alta sigue', async () => {
+    api.fetchAnimal.mockResolvedValue({ id: 'exis:9059010', propietario: null });
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    expect(api.fetchCostosEvento).not.toHaveBeenCalled();
+    expect(utils.getByText('Rienda · Mayor')).toBeTruthy();
+  });
+
+  test('si el pedido de costos falla se elige igual: el precio no bloquea', async () => {
+    api.fetchCostosEvento.mockRejectedValue(new ApiError(500, 'base_no_disponible'));
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    fireEvent.press(utils.getByText('No participa')); // activa morfología
+    await ponerJinete(utils);
+    fireEvent.press(utils.getByText('Continuar'));
+    expect(await utils.findByText('Confirmar inscripción')).toBeTruthy();
   });
 });

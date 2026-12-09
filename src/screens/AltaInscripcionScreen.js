@@ -11,10 +11,12 @@ import {
   fetchAnimalPedigree, fetchAlertasAlta, fetchCabanias, mapAlertas,
   buscarYuntaCandidatos, fetchEquipos, mapYuntaCandidato, mapEquipo, companieroAPayload,
   crearEquipo, mapEquipoCreado, integranteAPayload,
+  fetchAnimal, cotizarInscripcion, cuerpoCotizacion, mapCotizacion, propietarioDelAnimal,
+  fetchCostosEvento, mapCostos, precioDe,
 } from '../api';
 import HtmlBody from '../HtmlBody';
 import BloquePago from '../BloquePago';
-import { saldoDelEvento, textoEspera } from '../pagoInscripcion';
+import { saldoDelEvento, textoEspera, formatPesos } from '../pagoInscripcion';
 import PagoJineteScreen from './PagoJineteScreen';
 import AltaJineteScreen from './AltaJineteScreen';
 
@@ -236,8 +238,10 @@ export default function AltaInscripcionScreen({ t, topInset, onSalir, onHecho })
 
   const guardarJinete = (persona) => {
     const rol = destinoJinete?.rol === 'domador' ? 'domador' : 'jinete';
-    if (destinoJinete?.tipo === 'morfologia') set({ morfologia: { jinete: persona } });
-    if (destinoJinete?.tipo === 'tipoAptitud') set({ tipoAptitud: { jinete: persona } });
+    // Se conserva lo que ya tenía la participación (la categoría, que la
+    // cotización necesita): reemplazar el objeto entero la perdía.
+    if (destinoJinete?.tipo === 'morfologia') set({ morfologia: { ...sel.morfologia, jinete: persona } });
+    if (destinoJinete?.tipo === 'tipoAptitud') set({ tipoAptitud: { ...sel.tipoAptitud, jinete: persona } });
     if (destinoJinete?.tipo === 'prueba') {
       set({ pruebas: sel.pruebas.map((p) => (
         p.prueba === destinoJinete.id && p.categoria === destinoJinete.categoria ? { ...p, [rol]: persona } : p
@@ -937,10 +941,37 @@ function SelectorCabania({ t, cabanias, valor, onElegir }) {
 
 // ── 4. Participación ───────────────────────────────────────────────
 
+// Los precios de cada opción, para verlos AL elegir y no recién en el resumen.
+// Dos pedidos, como la cotización y por el mismo motivo: la tarifa es la del
+// dueño del animal, que sale de `GET /animales/{id}`.
+//
+// Si algo falla no hay precios y la pantalla queda igual que antes: elegir no
+// depende de esto. Por eso el error no se muestra ni se reintenta.
+function useCostos(evento, animal) {
+  const [costos, setCostos] = React.useState(null);
+
+  React.useEffect(() => {
+    let cancelado = false;
+    setCostos(null);
+    fetchAnimal(animal)
+      .then((a) => {
+        const propietario = propietarioDelAnimal(a);
+        // Sin número de propietario no hay tarifa que aplicar: no se pide.
+        return propietario ? fetchCostosEvento(evento, propietario) : null;
+      })
+      .then((r) => { if (!cancelado) setCostos(mapCostos(r)); })
+      .catch(() => { if (!cancelado) setCostos(null); });
+    return () => { cancelado = true; };
+  }, [evento, animal]);
+
+  return costos;
+}
+
 function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onParchear, onSeguir }) {
   const [opciones, setOpciones] = React.useState(null);
   const [error, setError] = React.useState(null);
   const [intento, reintentar] = useReintento();
+  const costos = useCostos(sel.evento.id, sel.animal.id);
 
   React.useEffect(() => {
     let cancelado = false;
@@ -996,6 +1027,9 @@ function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onParchear, onSegu
       return {
         prueba: prueba.id, categoria: catId, modalidad: prueba.modalidad,
         nombre: prueba.nombre, categoriaNombre: cat?.nombre || null,
+        // Para el aviso del resumen: la cotización les pone precio y los suma
+        // al total, pero el importe a abonar no las cuenta hasta que entran.
+        listaEspera: !!cat?.listaEspera,
         jinete: null, domador: null, companiero: null, companiero2: null, equipo: null,
         // La yunta o el equipo que ya declararon otros para este animal, si la
         // API lo trae (`unidad` de A3). Sin la clave, nada cambia.
@@ -1067,14 +1101,23 @@ function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onParchear, onSegu
       <Participacion
         t={t} titulo="Morfología" datos={opciones.morfologia}
         valor={sel.morfologia}
-        onToggle={() => set({ morfologia: sel.morfologia ? null : { jinete: null } })}
+        precio={precioDe(costos, { tipo: 'morfologia', categoria: opciones.morfologia?.categoria?.id })}
+        // La categoría se guarda sólo para cotizar: el payload del POST no la
+        // lleva (el servidor la calcula desde el animal), pero la cotización
+        // la pide por id (D-3).
+        onToggle={() => set({
+          morfologia: sel.morfologia ? null : { jinete: null, categoria: opciones.morfologia?.categoria?.id ?? null },
+        })}
         onJinete={() => onJinete({ tipo: 'morfologia' })}
       />
 
       <Participacion
         t={t} titulo="Tipo y aptitud" datos={opciones.tipoAptitud}
         valor={sel.tipoAptitud}
-        onToggle={() => set({ tipoAptitud: sel.tipoAptitud ? null : { jinete: null } })}
+        precio={precioDe(costos, { tipo: 'tipoAptitud', categoria: opciones.tipoAptitud?.categoria?.id })}
+        onToggle={() => set({
+          tipoAptitud: sel.tipoAptitud ? null : { jinete: null, categoria: opciones.tipoAptitud?.categoria?.id ?? null },
+        })}
         onJinete={() => onJinete({ tipo: 'tipoAptitud' })}
       />
 
@@ -1116,6 +1159,7 @@ function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onParchear, onSegu
                     t={t}
                     etiqueta={unica.nombre ? `${p.nombre} · ${unica.nombre}` : p.nombre}
                     categoria={unica}
+                    precio={precioDe(costos, { tipo: 'prueba', prueba: p.id, categoria: unica.id })}
                     marcada={!!entradaDe(unica.id)}
                     onPress={() => togglePrueba(p, unica)}
                     destacada
@@ -1133,6 +1177,7 @@ function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onParchear, onSegu
                         t={t}
                         etiqueta={c.nombre || p.nombre}
                         categoria={c}
+                        precio={precioDe(costos, { tipo: 'prueba', prueba: p.id, categoria: c.id })}
                         marcada={!!entradaDe(c.id)}
                         onPress={() => togglePrueba(p, c)}
                       />
@@ -1194,7 +1239,7 @@ const sePuedeElegir = (c) => c.habilitada && (c.listaEspera || !completa(c));
 // nuevo y la categoría ya se ve completa, pero seguía marcada y bloqueada: no
 // había forma de sacarla, Confirmar fallaba siempre y el alta quedaba trabada
 // sin más salida que empezar de cero.
-function FilaCategoria({ t, etiqueta, categoria: c, marcada, onPress, destacada }) {
+function FilaCategoria({ t, etiqueta, categoria: c, precio, marcada, onPress, destacada }) {
   const sePuedeTocar = marcada || sePuedeElegir(c);
   return (
     <TouchableOpacity
@@ -1212,6 +1257,7 @@ function FilaCategoria({ t, etiqueta, categoria: c, marcada, onPress, destacada 
       >
         {etiqueta}
       </Text>
+      <ChipPrecio t={t} precio={precio} />
       {c.listaEspera
         ? <Chip t={t} label="Lista de espera" />
         : c.cupo > 0 && <Chip t={t} label={cupoTexto(c)} tono={completa(c) ? 'lleno' : null} />}
@@ -1289,7 +1335,7 @@ function SelectorUnidad({ t, elegida, modalidad, contexto, onPress }) {
 // que matchee, vuelve null — y entonces esto NO se puede inscribir: el alta
 // daría 422 CategoriaSinCalcular. Por eso sin categoría se informa y no se
 // ofrece, en vez de prometer que «se calcula después».
-function Participacion({ t, titulo, datos, valor, onToggle, onJinete }) {
+function Participacion({ t, titulo, datos, valor, precio, onToggle, onJinete }) {
   const sinCategoria = !!datos?.habilitada && !datos?.categoria;
   return (
     <>
@@ -1303,12 +1349,15 @@ function Participacion({ t, titulo, datos, valor, onToggle, onJinete }) {
           </Text>
         ) : (
           <>
-            <Opcion
-              t={t}
-              label={valor ? `Participa — ${datos.categoria.nombre}` : 'No participa'}
-              activa={!!valor}
-              onPress={onToggle}
-            />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Opcion
+                t={t}
+                label={valor ? `Participa — ${datos.categoria.nombre}` : 'No participa'}
+                activa={!!valor}
+                onPress={onToggle}
+              />
+              <ChipPrecio t={t} precio={precio} />
+            </View>
             {valor && <SelectorJinete t={t} jinete={valor.jinete} onPress={onJinete} />}
           </>
         )}
@@ -1356,6 +1405,15 @@ function SelectorJinete({ t, jinete, onPress, rol, contexto }) {
       <Icon name="arrow" size={15} color={t.textMute} />
     </TouchableOpacity>
   );
+}
+
+// El costo de una opción, al lado de la opción. Se muestra SÓLO si hay algo que
+// cobrar: sin costos pedidos, sin precio para esa categoría («no se pudo
+// calcular», falta el porcentaje de la tarifa) o con precio 0 no va nada, para
+// no decir «$ 0,00» donde la ACCC no cobra.
+function ChipPrecio({ t, precio }) {
+  if (!Number.isFinite(precio) || precio <= 0) return null;
+  return <Chip t={t} label={formatPesos(precio)} />;
 }
 
 function Chip({ t, label, tono }) {
@@ -1978,7 +2036,48 @@ function PasoAlerta3({ t, evento, onSeguir, onVolver }) {
 
 // ── 5. Confirmar ───────────────────────────────────────────────────
 
+// La cotización del resumen: cuánto sale lo que el socio eligió, ANTES de
+// confirmar. El servidor la calcula con la misma regla con que el alta guarda
+// el precio, así que es el mismo número que va a quedar registrado.
+//
+// Son DOS pedidos encadenados, y no por gusto: la cotización pide el número de
+// propietario y ninguna de las lecturas del alta lo trae (R-7: las lecturas no
+// traen precios ni al dueño), así que primero hay que leer la ficha del animal.
+//
+// Es informativa y NO bloquea el alta: cualquier falla —una API sin la ruta, un
+// propietario que no matchea por texto (la cotización compara estricto y el
+// alta con `Comparar56::Igual`), un 422, la red— deja el resumen como estaba,
+// con el botón de confirmar intacto. El precio que hay que pagar lo dice el 201.
+function useCotizacion(sel) {
+  const [cotizacion, setCotizacion] = React.useState({ estado: 'cargando', datos: null });
+  // Se vuelve a pedir sólo si cambió lo que se cotiza (el animal o la
+  // participación), no en cada render: `sel` es un objeto nuevo cada vez.
+  const clave = JSON.stringify([sel.animal?.id, cuerpoCotizacion(sel, 'N')]);
+
+  React.useEffect(() => {
+    let cancelado = false;
+    setCotizacion({ estado: 'cargando', datos: null });
+    fetchAnimal(sel.animal.id)
+      .then((a) => {
+        const cuerpo = cuerpoCotizacion(sel, propietarioDelAnimal(a));
+        // Sin número de propietario no hay tarifa que aplicar: no se pide.
+        return cuerpo ? cotizarInscripcion(cuerpo) : null;
+      })
+      .then((r) => {
+        if (cancelado) return;
+        const datos = mapCotizacion(r);
+        setCotizacion(datos ? { estado: 'ok', datos } : { estado: 'falla', datos: null });
+      })
+      .catch(() => { if (!cancelado) setCotizacion({ estado: 'falla', datos: null }); });
+    return () => { cancelado = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clave]);
+
+  return cotizacion;
+}
+
 function PasoConfirmar({ t, sel, onHecho }) {
+  const cotizacion = useCotizacion(sel);
   const [enviando, setEnviando] = React.useState(false);
   const [error, setError] = React.useState(null);
   const [errores, setErrores] = React.useState([]);
@@ -2059,7 +2158,7 @@ function PasoConfirmar({ t, sel, onHecho }) {
         ))}
       </Card>
 
-
+      <Costo t={t} sel={sel} cotizacion={cotizacion} />
       </View>
 
       <View style={{ paddingHorizontal: 20 }}>
@@ -2098,6 +2197,94 @@ function conQuien(p) {
     jinete && `Jinete ${jinete}`,
     domador && `Domador ${domador}`,
   ].filter(Boolean).join(' · ') || null;
+}
+
+// El costo de lo elegido, en el resumen. Se muestra el detalle por
+// participación y el total; `total` 0 es «no hay nada que abonar» (la misma
+// frase que la pantalla de la inscripción confirmada), y `total` null es el
+// caso costo-faltante del contrato: falta el porcentaje de la clave de la
+// tarifa y el importe lo termina de poner la ACCC.
+//
+// Mientras se pide no se dibuja nada: es un dato de más en una pantalla que ya
+// está completa, y un spinner ahí parecería que falta cargar algo para poder
+// confirmar.
+function Costo({ t, sel, cotizacion }) {
+  const { estado, datos } = cotizacion;
+  if (estado !== 'ok') return null;
+
+  const nombreDe = (p) => {
+    const elegida = (sel.pruebas || []).find((x) => x.prueba === p.prueba && x.categoria === p.categoria);
+    if (!elegida) return 'Prueba';
+    return elegida.nombre || 'Prueba';
+  };
+  const filas = [
+    datos.morfologia && { label: 'Morfología', precio: datos.morfologia.precio },
+    datos.tipoAptitud && { label: 'Tipo y aptitud', precio: datos.tipoAptitud.precio },
+    ...datos.pruebas.map((p) => {
+      const elegida = (sel.pruebas || []).find((x) => x.prueba === p.prueba && x.categoria === p.categoria);
+      return { label: nombreDe(p), detalle: elegida?.categoriaNombre || null, precio: p.precio };
+    }),
+  ].filter(Boolean);
+
+  // El total incluye las pruebas que queden en lista de espera, pero el importe
+  // a abonar no las cuenta hasta que entran: con alguna elegida el número de
+  // arriba puede ser mayor que lo que la ACCC va a cobrar, y hay que decirlo.
+  const espera = (sel.pruebas || []).filter((p) => p.listaEspera).length;
+
+  const nota = (txt) => (
+    <Text style={{ fontFamily: F.body, fontSize: 12, color: t.textMute, marginTop: 8, lineHeight: 18 }}>{txt}</Text>
+  );
+
+  return (
+    <>
+      <SectionLabel t={t} style={{ marginTop: 24, paddingHorizontal: 0 }}>Costo</SectionLabel>
+      {datos.total === null ? (
+        <Card t={t}>
+          <FilaCosto t={t} label="Importe" precio={null} detalle="Lo confirma la ACCC" fuerte last />
+        </Card>
+      ) : datos.total === 0 ? (
+        <Card t={t}>
+          <FilaCosto t={t} label="Sin costo" precio={0} detalle="No hay nada que abonar a la ACCC" fuerte last />
+        </Card>
+      ) : (
+        <>
+          <Card t={t}>
+            {/* Con una sola participación el detalle repetiría el total, así
+                que ahí va sólo el total. */}
+            {filas.length > 1 && filas.map((f, n) => (
+              <FilaCosto key={n} t={t} label={f.label} detalle={f.detalle} precio={f.precio} />
+            ))}
+            <FilaCosto t={t} label="Total" precio={datos.total} fuerte last />
+          </Card>
+          {espera > 0 && nota(
+            `${espera === 1 ? 'La prueba' : 'Las pruebas'} en lista de espera ${espera === 1 ? 'está' : 'están'} incluida${espera === 1 ? '' : 's'} en el total: no se suma${espera === 1 ? '' : 'n'} al importe a abonar hasta que la organización confirme el lugar.`,
+          )}
+          {!!datos.tarifa?.texto && nota(datos.tarifa.texto)}
+        </>
+      )}
+    </>
+  );
+}
+
+// Una línea del detalle de costos: el concepto a la izquierda, el importe a la
+// derecha. El importe va en la mono para que las columnas se lean alineadas.
+function FilaCosto({ t, label, detalle, precio, fuerte, last }) {
+  return (
+    <>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12 }}>
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontFamily: fuerte ? F.bodyBold : F.body, fontSize: 14, color: t.text }}>{label}</Text>
+          {!!detalle && (
+            <Text style={{ fontFamily: F.body, fontSize: 11.5, color: t.textMute, marginTop: 3, lineHeight: 16 }}>{detalle}</Text>
+          )}
+        </View>
+        <Text style={{ fontFamily: F.mono, fontSize: fuerte ? 15.5 : 13.5, color: fuerte ? t.text : t.textMute }}>
+          {Number.isFinite(precio) ? formatPesos(precio) : '—'}
+        </Text>
+      </View>
+      {!last && <Divider t={t} />}
+    </>
+  );
 }
 
 // A qué participación corresponde un error del 422. Con varias pruebas

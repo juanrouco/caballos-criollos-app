@@ -36,8 +36,10 @@ export function bajaInscripcion(id) {
 const texto = (s) => (s ? fixCp1252(String(s)) : null);
 
 // Un importe de la API a número, o null. Vienen en pesos con centavos
-// (`125500.5`), no en centavos.
-const monto = (v) => {
+// (`125500.5`), no en centavos. Se exporta porque la cotización del alta
+// (`alta.js`) tiene los mismos importes y la misma regla: un `null` del
+// servidor es «no se pudo calcular», no un cero.
+export const monto = (v) => {
   if (v === null || v === undefined) return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
