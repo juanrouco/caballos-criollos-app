@@ -158,6 +158,11 @@ export function mapInscripcion(i) {
     cabania: texto(i.cabania),
     puedeBaja: !!i.puede_baja,
     puedeRehacer: !!i.puede_rehacer,
+    // Si tiene certificado de participación. Viene SÓLO en el listado, así que
+    // en el detalle siempre queda en false: la pantalla lo arrastra desde la
+    // lista en vez de volver a pedirlo. Es para no tener que pedir el
+    // certificado sólo para saber si ofrecer el botón.
+    participacion: !!i.participacion,
     pago: mapPagoInscripcion(i.pago),
     unidadesRelacionadas: mapUnidades(i.unidades_relacionadas),
   };
@@ -289,6 +294,179 @@ export function mapCertificado(c) {
 // testea sin mocks. La implementación real vive en src/descargas.js.
 export async function descargarCertificadoPdf(id, descargar) {
   const path = `/inscripciones/${encodeURIComponent(id)}/certificado.pdf`;
+  return authedRequest(path, async (token) => {
+    const archivo = await descargar(`${API_BASE}${path}`, {
+      Authorization: `Bearer ${token}`,
+    });
+    if (!archivo) {
+      throw new ApiError({ path, status: 0, detail: 'No se pudo bajar el certificado' });
+    }
+    return archivo;
+  });
+}
+
+// ── Certificado de participación ───────────────────────────────────
+//
+// El mismo encabezado que el certificado de inscripción, pero con lo que el
+// animal GANÓ en vez de con lo que se anotó. Hay certificado cuando la
+// inscripción tiene resultados cargados; la condición la evalúa el backend
+// (`ConsultaInscripciones::ConParticipacion`, la misma que usan la web y
+// adminexpo para mostrar el ícono), y el listado la adelanta en `participacion`
+// para que la pantalla sepa si ofrecer el botón sin pedir el certificado.
+//
+// El 409 `sin_certificado` NO es una falla: es el veredicto para una
+// inscripción sin resultados o ambigua. Quien llama lo trata como dato (igual
+// que el 404 de la verificación del carnet).
+export function fetchCertificadoParticipacion(id) {
+  return apiGetAuth(`/inscripciones/${encodeURIComponent(id)}/participacion`);
+}
+
+// Un número de la API, o null (puntajes con decimales, tiempos en segundos,
+// puestos). Mismo criterio que `monto`: un null del servidor es «no hay dato»,
+// no un cero.
+const valor = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+// Las nueve disciplinas, en el orden en que las lista el contrato. `nombre` es
+// el rótulo de la app para morfología y tipo y aptitud, que no traen prueba; en
+// las funcionales gana el `prueba.nombre` que manda la API.
+const BLOQUES = [
+  { clave: 'morfologia', api: 'morfologia', nombre: 'Morfología', morfo: true },
+  { clave: 'tipoAptitud', api: 'tipo_aptitud', nombre: 'Tipo y aptitud', morfo: true },
+  { clave: 'rodeos', api: 'rodeos', nombre: 'Rodeos' },
+  { clave: 'paleteada', api: 'paleteada', nombre: 'Paleteada' },
+  { clave: 'corralAparte', api: 'corral_aparte', nombre: 'Corral de aparte' },
+  { clave: 'aparteCampero', api: 'aparte_campero', nombre: 'Aparte campero' },
+  { clave: 'fzb', api: 'fzb', nombre: 'F.Z.B.' },
+  { clave: 'frenoOro', api: 'freno_oro', nombre: 'Freno de oro' },
+  { clave: 'copaIncentivo', api: 'copa_incentivo', nombre: 'Copa Incentivo' },
+];
+
+const SEXOS = { M: 'Machos', H: 'Hembras', C: 'Castrados' };
+
+// Morfología y tipo y aptitud: gran campeonato y campeonato vienen agrupados
+// (por sexo, o por categoría unificada en A y B Pasaporte), y las categorías
+// parten sus premios en subcategorías. El certificado ya viene recortado a esta
+// inscripción, así que de cada grupo sale a lo sumo un renglón.
+function meritosMorfologia(bloque, r) {
+  const salida = [];
+  const renglon = (e, titulo) => ({
+    bloque: bloque.clave,
+    bloqueNombre: bloque.nombre,
+    titulo: titulo || null,
+    clasificacion: null,
+    premio: texto(e?.premio?.nombre),
+    puesto: null,
+    valores: [valor(e?.puntaje)],
+    unidad: texto(e?.unidad),
+    pareja: null,
+    equipo: null,
+  });
+  const grupos = (lista, etiqueta) => (Array.isArray(lista) ? lista : []).forEach((g) => {
+    const titulo = etiqueta(g);
+    (Array.isArray(g?.resultados) ? g.resultados : []).forEach((e) => salida.push(renglon(e, titulo)));
+  });
+  grupos(r?.gran_campeonato, (g) => ['Gran campeonato', SEXOS[g?.sexo]].filter(Boolean).join(' · '));
+  grupos(r?.campeonato, (g) => ['Campeonato', texto(g?.categoria) || SEXOS[g?.sexo]].filter(Boolean).join(' · '));
+  (Array.isArray(r?.categorias) ? r.categorias : []).forEach((c) => {
+    (Array.isArray(c?.subcategorias) ? c.subcategorias : []).forEach((s) => {
+      (Array.isArray(s?.premios) ? s.premios : []).forEach((e) => salida.push(renglon(e, texto(c?.nombre))));
+    });
+  });
+  return salida;
+}
+
+// Las siete funcionales comparten el agrupado por prueba + categoría y se
+// diferencian en qué cuelga de cada una: `yuntas` (rodeos y paleteada),
+// `resultados` (las individuales) o `equipos` (aparte campero). Se leen las
+// tres: el bloque que no la tiene deja el array vacío.
+function meritosPruebas(bloque, r) {
+  const salida = [];
+  (Array.isArray(r?.pruebas) ? r.pruebas : []).forEach((p) => {
+    const base = {
+      bloque: bloque.clave,
+      bloqueNombre: texto(p?.prueba?.nombre) || bloque.nombre,
+      titulo: texto(p?.categoria?.nombre),
+      clasificacion: texto(p?.clasificacion),
+      premio: null,
+    };
+    (Array.isArray(p?.yuntas) ? p.yuntas : []).forEach((y) => salida.push({
+      ...base,
+      puesto: valor(y?.puesto?.general),
+      // Los dos días de la yunta, en orden y con sus huecos: un día sin cargar
+      // es `null` y se escribe «—», no cero.
+      valores: [valor(y?.totales?.dia1), valor(y?.totales?.dia2)],
+      unidad: texto(y?.unidad),
+      pareja: y?.pareja
+        ? { propio: texto(y.pareja.propio), otro: texto(y.pareja.otro) }
+        : null,
+      equipo: null,
+    }));
+    (Array.isArray(p?.resultados) ? p.resultados : []).forEach((x) => salida.push({
+      ...base,
+      puesto: valor(x?.puesto),
+      valores: [valor(x?.total)],
+      unidad: texto(x?.unidad),
+      pareja: null,
+      equipo: null,
+    }));
+    (Array.isArray(p?.equipos) ? p.equipos : []).forEach((x) => salida.push({
+      ...base,
+      puesto: valor(x?.puesto),
+      // Aparte campero puntúa TIEMPO en segundos: gana el menor. La unidad
+      // (`min:seg`) la manda la API y la escribe la pantalla.
+      valores: [valor(x?.tiempo)],
+      unidad: texto(x?.unidad),
+      pareja: null,
+      equipo: texto(x?.equipo?.nombre),
+    }));
+  });
+  return salida;
+}
+
+export function mapCertificadoParticipacion(c) {
+  if (!c) return null;
+  const ficha = (a) =>
+    a ? { nombre: texto(a.nombre), sba: a.sba || null, gen: texto(a.gen), pelo: texto(a.pelo) } : null;
+  const r = c.resultados || {};
+  return {
+    numero: c.numero,
+    evento: c.evento
+      ? {
+          id: c.evento.id,
+          nombre: texto(c.evento.nombre),
+          desde: c.evento.desde || null,
+          hasta: c.evento.hasta || null,
+        }
+      : null,
+    animal: c.animal
+      ? {
+          ...mapAnimal(c.animal),
+          nacimiento: c.animal.nacimiento || null,
+          sexo: texto(c.animal.sexo),
+          presentacion: texto(c.animal.presentacion),
+          gen: texto(c.animal.gen),
+          pelo: texto(c.animal.pelo),
+        }
+      : null,
+    pedigri: c.pedigri ? { padre: ficha(c.pedigri.padre), madre: ficha(c.pedigri.madre) } : null,
+    criador: texto(c.criador),
+    propietario: texto(c.propietario),
+    expositor: texto(c.expositor),
+    cabania: texto(c.cabania),
+    // Una lista plana de méritos, en el orden de las disciplinas. La pantalla
+    // pinta renglones: acá cada bloque trae a lo sumo lo de un animal, así que
+    // el árbol del evento entero no hace falta, y las reglas de qué valor y qué
+    // unidad lleva cada disciplina quedan testeadas en el mapper.
+    meritos: BLOQUES.flatMap((b) => (b.morfo ? meritosMorfologia : meritosPruebas)(b, r[b.api])),
+  };
+}
+
+export async function descargarParticipacionPdf(id, descargar) {
+  const path = `/inscripciones/${encodeURIComponent(id)}/participacion.pdf`;
   return authedRequest(path, async (token) => {
     const archivo = await descargar(`${API_BASE}${path}`, {
       Authorization: `Bearer ${token}`,

@@ -212,6 +212,26 @@ export function textoUsuario(code) {
 
 export const CODIGOS_USUARIO = Object.keys(TEXTOS_USUARIO);
 
+// ── El certificado de participación (GET /inscripciones/{id}/participacion) ─
+//
+// El 409 `sin_certificado` no es una falla sino el veredicto: la inscripción no
+// tiene méritos para certificar. Por eso tiene texto propio y no va por el
+// camino de los errores — no hay nada que reintentar.
+const TEXTOS_PARTICIPACION = {
+  // Sin resultados cargados. Puede ser que el evento todavía no los cargó, o
+  // que el animal no compitió: la API no distingue, y el socio no puede hacer
+  // nada distinto en un caso que en el otro.
+  sin_resultados: 'Esta inscripción todavía no tiene resultados cargados.',
+  // El mismo animal tiene otra inscripción viva con resultados en el evento, y
+  // el backend no puede decidir a cuál corresponden los méritos.
+  ambigua: 'Este animal tiene otra inscripción con resultados en el mismo evento, así que el certificado no se puede emitir desde la app. Consultá con la Asociación.',
+};
+
+export function textoSinParticipacion(motivo) {
+  return TEXTOS_PARTICIPACION[motivo]
+    || 'Esta inscripción no tiene certificado de participación.';
+}
+
 // ── Eliminar una inscripción (DELETE /inscripciones/{id}) ───────────
 //
 // En la API esto es «la baja», y así se llaman el endpoint y estas funciones.

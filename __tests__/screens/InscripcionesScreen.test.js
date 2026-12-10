@@ -15,11 +15,14 @@ jest.mock('../../src/api', () => {
     fetchInscripciones: jest.fn(),
     fetchInscripcion: jest.fn(),
     fetchCertificado: jest.fn(),
+    fetchCertificadoParticipacion: jest.fn(),
     bajaInscripcion: jest.fn(),
     descargarCertificadoPdf: jest.fn(),
+    descargarParticipacionPdf: jest.fn(),
     mapListado: insc.mapListado,
     mapInscripcion: insc.mapInscripcion,
     mapCertificado: insc.mapCertificado,
+    mapCertificadoParticipacion: insc.mapCertificadoParticipacion,
     mapBaja: insc.mapBaja,
   };
 });
@@ -54,10 +57,39 @@ const INSCRIPCION = {
 const LISTADO = {
   abiertas: [
     { evento: { id: 1201, nombre: 'Expo Palermo 2026', inscripcion_hasta: '2026-07-01' },
-      inscripciones: [{ ...INSCRIPCION, id: 185901, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' } }] },
+      inscripciones: [{ ...INSCRIPCION, id: 185901, participacion: true, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' } }] },
     { evento: { id: 1300, nombre: 'Rural de Córdoba 2026', inscripcion_hasta: '2026-08-01' }, inscripciones: [] },
   ],
   cerradas: [INSCRIPCION],
+};
+
+const PARTICIPACION = {
+  numero: 185901,
+  evento: { id: 1201, nombre: 'Expo Palermo 2026', desde: '2026-07-20', hasta: '2026-07-26' },
+  animal: { id: 'exis:1', nombre: 'LA TROPILLA', sba: '9059101', pelo: 'Gateado' },
+  pedigri: { padre: { nombre: 'EL PADRE' }, madre: { nombre: 'LA MADRE' } },
+  criador: 'La Ñandú', propietario: 'Juan Pérez', expositor: 'Juan Pérez',
+  resultados: {
+    morfologia: {
+      gran_campeonato: [], campeonato: [],
+      categorias: [{
+        id: 10, nombre: 'Categ. 17 - Caballo Menor',
+        subcategorias: [{ numero: 1, premios: [{ premio: { id: 11, nombre: '1er Premio' }, puntaje: 23, unidad: 'PES' }] }],
+      }],
+    },
+    rodeos: {
+      pruebas: [{
+        prueba: { id: 2, nombre: 'Rodeos' }, categoria: { id: 312, nombre: 'Final Adulta' }, clasificacion: 'Final',
+        yuntas: [{ puesto: { general: 1 }, totales: { dia1: 60, dia2: 61 }, unidad: 'puntos', pareja: { propio: 'LA TROPILLA', otro: 'EL COMPAÑERO' } }],
+      }],
+    },
+    aparte_campero: {
+      pruebas: [{
+        prueba: { id: 6, nombre: 'Aparte Campero' }, categoria: { id: 15, nombre: 'A' },
+        equipos: [{ puesto: 1, equipo: { id: 1, nombre: 'Los Frasqueados' }, tiempo: 80, unidad: 'min:seg' }],
+      }],
+    },
+  },
 };
 
 const renderPantalla = (onBack = jest.fn()) => render(
@@ -81,8 +113,10 @@ beforeEach(() => {
   api.fetchInscripciones.mockReset();
   api.fetchInscripcion.mockReset();
   api.fetchCertificado.mockReset();
+  api.fetchCertificadoParticipacion.mockReset();
   api.bajaInscripcion.mockReset();
   api.descargarCertificadoPdf.mockReset();
+  api.descargarParticipacionPdf.mockReset();
   descargas.descargarArchivo.mockClear();
   descargas.compartirArchivo.mockClear();
   api.fetchInscripciones.mockResolvedValue(LISTADO);
@@ -99,6 +133,9 @@ beforeEach(() => {
   });
   api.descargarCertificadoPdf.mockImplementation((id, descargar) =>
     descargar('https://api/x.pdf', { Authorization: 'Bearer acc1' }));
+  api.fetchCertificadoParticipacion.mockResolvedValue({ certificado_participacion: PARTICIPACION });
+  api.descargarParticipacionPdf.mockImplementation((id, descargar) =>
+    descargar('https://api/p.pdf', { Authorization: 'Bearer acc1' }));
 });
 
 describe('InscripcionesScreen', () => {
@@ -690,5 +727,139 @@ describe('InscripcionesScreen — el costo y el estado del pago', () => {
     await findByText('Pruebas');
     expect(queryByText('A ABONAR')).toBeNull();
     expect(queryByText('IMPORTE')).toBeNull();
+  });
+});
+
+describe('InscripcionesScreen — certificado de participación', () => {
+  test('el botón aparece sólo cuando el listado dice que hay méritos', async () => {
+    // `participacion` viene SÓLO en el listado (el detalle no lo trae), así que
+    // esto también prueba que la pantalla lo arrastra hasta el detalle.
+    const { getByText, findByText, queryByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    expect(await findByText('Ver certificado')).toBeTruthy();
+    expect(queryByText('Ver certificado de participación')).toBeTruthy();
+  });
+
+  test('sin méritos cargados el botón no está', async () => {
+    api.fetchInscripciones.mockResolvedValue({
+      abiertas: [{ evento: { id: 1201, nombre: 'Expo Palermo 2026' },
+        inscripciones: [{ ...INSCRIPCION, id: 185901, participacion: false, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' } }] }],
+      cerradas: [],
+    });
+    const { getByText, findByText, queryByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    expect(await findByText('Ver certificado')).toBeTruthy();
+    expect(queryByText('Ver certificado de participación')).toBeNull();
+    expect(api.fetchCertificadoParticipacion).not.toHaveBeenCalled();
+  });
+
+  test('muestra cada mérito con las etiquetas del PDF', async () => {
+    const { getByText, findByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+
+    expect(await findByText('Méritos')).toBeTruthy();
+    expect(api.fetchCertificadoParticipacion).toHaveBeenCalledWith(185901);
+    // Morfología: el puntaje de mérito con su unidad, la que manda la API.
+    expect(getByText('Morfología · Categ. 17 - Caballo Menor')).toBeTruthy();
+    expect(getByText('1er Premio · Puntaje: 23 PES')).toBeTruthy();
+    // Rodeos: los dos días sumados como los escribe el PDF, y la yunta con el
+    // animal de esta inscripción primero.
+    expect(getByText('Rodeos · Final Adulta')).toBeTruthy();
+    expect(getByText('Puesto 1 · Total: 60 + 61 puntos · Yunta: LA TROPILLA y EL COMPAÑERO · Final')).toBeTruthy();
+    // Aparte campero: el tiempo viene en segundos y se escribe m:ss. La unidad
+    // (`min:seg`) no se escribe: el valor y el «Tiempo:» ya la dicen.
+    expect(getByText('Puesto 1 · Tiempo: 1:20 · Equipo: Los Frasqueados')).toBeTruthy();
+    // El encabezado trae las fechas del evento, que el de inscripción no tiene.
+    expect(getByText('20/07/2026 al 26/07/2026')).toBeTruthy();
+  });
+
+  test('un día sin cargar se escribe «—» y no cero', async () => {
+    api.fetchCertificadoParticipacion.mockResolvedValue({
+      certificado_participacion: {
+        ...PARTICIPACION,
+        resultados: {
+          rodeos: { pruebas: [{ prueba: { id: 2, nombre: 'Rodeos' }, categoria: { id: 1, nombre: 'A' },
+            yuntas: [{ puesto: { general: null }, totales: { dia1: 88.5, dia2: null }, unidad: 'puntos' }] }] },
+        },
+      },
+    });
+    const { getByText, findByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+    expect(await findByText('Total: 88.5 + — puntos')).toBeTruthy();
+  });
+
+  test('presente sin premio igual es un mérito', async () => {
+    api.fetchCertificadoParticipacion.mockResolvedValue({
+      certificado_participacion: {
+        ...PARTICIPACION,
+        resultados: { morfologia: { categorias: [{ id: 10, nombre: 'Categ. 17',
+          subcategorias: [{ numero: 1, premios: [{ premio: null, puntaje: null }] }] }] } },
+      },
+    });
+    const { getByText, findByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+    expect(await findByText('Presente')).toBeTruthy();
+  });
+
+  test('el 409 cuenta por qué no hay certificado y no ofrece reintentar', async () => {
+    // Es el veredicto del backend, no una falla: reintentar no cambia nada.
+    api.fetchCertificadoParticipacion.mockRejectedValue(
+      new ApiError({ path: '/x', status: 409, code: 'sin_certificado', motivo: 'sin_resultados', detail: 'x' }),
+    );
+    const { getByText, findByText, queryByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+
+    expect(await findByText('Esta inscripción todavía no tiene resultados cargados.')).toBeTruthy();
+    expect(queryByText('Reintentar')).toBeNull();
+  });
+
+  test('el 409 ambigua manda a la Asociación', async () => {
+    api.fetchCertificadoParticipacion.mockRejectedValue(
+      new ApiError({ path: '/x', status: 409, code: 'sin_certificado', motivo: 'ambigua', detail: 'x' }),
+    );
+    const { getByText, findByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+    expect(await findByText(/otra inscripción con resultados en el mismo evento/)).toBeTruthy();
+  });
+
+  test('un error de verdad sí se puede reintentar', async () => {
+    api.fetchCertificadoParticipacion.mockRejectedValue(
+      new ApiError({ path: '/x', status: 503, code: 'base_no_disponible', detail: 'La base no responde' }),
+    );
+    const { getByText, findByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+    expect(await findByText('La base no responde')).toBeTruthy();
+    expect(getByText('Reintentar')).toBeTruthy();
+  });
+
+  test('comparte el PDF de participación, no el de inscripción', async () => {
+    const { getByText, findByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+    fireEvent.press(await findByText('Compartir PDF'));
+    await findByText('Compartir PDF'); // vuelve del estado "bajando"
+
+    expect(api.descargarParticipacionPdf).toHaveBeenCalledWith(185901, expect.any(Function));
+    expect(api.descargarCertificadoPdf).not.toHaveBeenCalled();
+    expect(descargas.descargarArchivo).toHaveBeenCalledWith(
+      'https://api/p.pdf', { Authorization: 'Bearer acc1' }, 'participacion-185901.pdf',
+    );
+  });
+
+  test('la flecha de arriba vuelve al detalle y el título dice Participación', async () => {
+    const { getByText, findByText, getByLabelText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+    expect(await findByText('Participación')).toBeTruthy();
+
+    fireEvent.press(getByLabelText('Volver'));
+    // Vuelve al detalle CON el flag: si se perdiera, el botón no estaría.
+    expect(await findByText('Ver certificado de participación')).toBeTruthy();
   });
 });

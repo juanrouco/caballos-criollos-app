@@ -17,6 +17,7 @@ export {
   fetchInscripciones, fetchInscripcion, fetchCertificado, bajaInscripcion,
   mapListado, mapInscripcion, mapCertificado, mapBaja, descargarCertificadoPdf,
   mapPagoInscripcion, mapAbonar, mapTextosPago,
+  fetchCertificadoParticipacion, mapCertificadoParticipacion, descargarParticipacionPdf,
 } from './inscripciones';
 export {
   fetchEventosAlta, fetchAlertasAlta, fetchCabanias,
