@@ -15,6 +15,9 @@
 
 import { apiGetAuth, apiPostAuth } from './client';
 import { fixCp1252 } from '../format';
+// `pago` y `a_abonar` del 201 tienen el mismo shape que en el listado: el
+// mapper es el de inscripciones.js, no una copia.
+import { mapPagoInscripcion, mapAbonar, monto } from './inscripciones';
 
 const texto = (s) => (s ? fixCp1252(String(s)) : null);
 
@@ -359,6 +362,148 @@ export function companieroAPayload(candidato) {
   return { ...base, sexo };
 }
 
+// ── Cotización ─────────────────────────────────────────────────────
+//
+// El precio de la elección ANTES de inscribir (`POST /inscripciones/cotizacion`),
+// con la MISMA regla con que el alta lo guarda: el servidor usa
+// `PreciosInscripcion` y `PrecioPrueba` del núcleo, no una cuenta aparte. Es un
+// POST **de lectura**: no escribe nada, y por eso se puede pedir cada vez que
+// el socio vuelve al resumen.
+//
+// ⚠️ `propietario` es el número del DUEÑO DEL ANIMAL (su `PROP` en el stud
+// book), no el socio de la cuenta: la tarifa es la de él, igual que en el alta.
+// Y las 7 lecturas del alta NO lo traen (R-7), así que el único lugar de donde
+// sacarlo es `GET /animales/{id}` → `propietario.numero`. De ahí que cotizar
+// cueste dos pedidos.
+//
+// Es informativa: lo que el socio tiene que pagar lo dice el `pago` del 201. Si
+// la cotización falla —la API vieja no tiene la ruta, el `propietario` no matchea
+// por texto (la cotización compara estricto y el alta con `Comparar56::Igual`),
+// un 422 por una elección que el POST también va a rechazar— el alta sigue: no
+// se bloquea por no saber el precio.
+export function cotizarInscripcion(payload) {
+  return apiPostAuth('/inscripciones/cotizacion', payload);
+}
+
+// El número de propietario del animal, tal como vino: `'01234'` NO es `'1234'`
+// para la cotización, que lo compara como texto. Puede ser string (machos) o
+// número (hembras), y `null` si el animal no tiene número de criador — ahí no
+// hay nada que cotizar.
+export function propietarioDelAnimal(r) {
+  const n = r?.propietario?.numero ?? r?.animal?.propietario?.numero;
+  if (n === null || n === undefined) return null;
+  const s = String(n).trim();
+  return s === '' ? null : s;
+}
+
+// El cuerpo de la cotización armado con lo que el socio eligió. Las claves
+// desconocidas se ignoran del lado del servidor, pero acá se manda sólo lo que
+// el contrato pide, porque las participaciones van por **id de categoría**
+// (D-3) y el payload del alta las manda por jinete: no son el mismo objeto.
+//
+// Devuelve `null` cuando no hay nada que cotizar (el servidor daría 400): sin
+// participación el alta ni llega al resumen, así que es defensa.
+export function cuerpoCotizacion(sel, propietario) {
+  const parte = (x) => (x && x.categoria != null ? { categoria: x.categoria } : null);
+  const pruebas = (sel?.pruebas || [])
+    .filter((p) => p?.prueba != null && p?.categoria != null)
+    .map((p) => ({ prueba: p.prueba, categoria: p.categoria }));
+  const morfologia = parte(sel?.morfologia);
+  const tipoAptitud = parte(sel?.tipoAptitud);
+  if (!sel?.evento?.id || !propietario) return null;
+  if (!morfologia && !tipoAptitud && pruebas.length === 0) return null;
+  return {
+    evento: sel.evento.id,
+    propietario: String(propietario),
+    morfologia,
+    tipo_aptitud: tipoAptitud,
+    pruebas,
+  };
+}
+
+// La cotización lista para pintar. Los precios son números y un `null` del
+// servidor es «no se pudo calcular» (falta el porcentaje de la clave de la
+// tarifa), no un cero: en ese caso vienen en null cada precio Y el total, con
+// 200, y es lo mismo que guardaría el alta.
+//
+// `total` INCLUYE las pruebas que quedarían en lista de espera —la cotización no
+// sabe qué va a entrar, depende del cupo al momento del alta—, mientras que el
+// `a_abonar` del alta las descuenta. Por eso el resumen avisa cuando hay alguna.
+export function mapCotizacion(r) {
+  if (!r) return null;
+  const categoria = (x) => (x && x.categoria != null ? { categoria: x.categoria, precio: monto(x.precio) } : null);
+  return {
+    tarifa: r.tarifa
+      ? { clave: r.tarifa.clave || null, porcentaje: r.tarifa.porcentaje ?? null, texto: texto(r.tarifa.texto) }
+      : null,
+    morfologia: categoria(r.morfologia),
+    tipoAptitud: categoria(r.tipo_aptitud),
+    pruebas: Array.isArray(r.pruebas)
+      ? r.pruebas.map((p) => ({ prueba: p?.prueba ?? null, categoria: p?.categoria ?? null, precio: monto(p?.precio) }))
+      : [],
+    total: monto(r.total),
+  };
+}
+
+// ── Costos del evento ──────────────────────────────────────────────
+//
+// Lo que cuesta CADA opción del evento, antes de elegirla
+// (`GET /inscripciones/eventos/{id}/costos`): la misma cuenta de la cotización,
+// parte por parte, con la tarifa del propietario ya aplicada. Viene con la
+// forma de `…/opciones` justamente para cruzarlo por id.
+//
+// ⚠️ `propietario` es el del ANIMAL, igual que en la cotización y por lo mismo
+// (R-7: las lecturas del alta no lo traen), así que saberlo cuesta un
+// `GET /animales/{id}` aparte.
+//
+// Es informativo: si falla, el alta sigue sin precios. Elegir no depende de
+// esto nunca.
+export function fetchCostosEvento(evento, propietario) {
+  return apiGetAuth(`/inscripciones/eventos/${encodeURIComponent(evento)}/costos`, { propietario });
+}
+
+// La clave con la que la pantalla busca un precio. Las pruebas se identifican
+// por el par prueba+categoría porque el mismo id de categoría se repite entre
+// pruebas distintas (F.Z.B. y Corral de aparte comparten la categoría 6).
+const claveCosto = (d) => (
+  d?.tipo === 'prueba' ? `prueba:${d.prueba}:${d.categoria}` : `${d?.tipo}:${d?.categoria}`
+);
+
+// Los costos indexados por id. Un precio `null` —«no se pudo calcular», falta
+// el porcentaje de la tarifa— no entra al índice: para la pantalla es lo mismo
+// que no tenerlo, no se muestra nada.
+export function mapCostos(r) {
+  if (!r) return null;
+  const precios = {};
+  const poner = (clave, v) => { const n = monto(v); if (n !== null) precios[clave] = n; };
+  const participacion = (tipo, lista) => (Array.isArray(lista) ? lista : []).forEach((x) => {
+    if (x?.categoria?.id != null) poner(claveCosto({ tipo, categoria: x.categoria.id }), x.precio);
+  });
+  participacion('morfologia', r.morfologia);
+  participacion('tipoAptitud', r.tipo_aptitud);
+  (Array.isArray(r.pruebas) ? r.pruebas : []).forEach((p) => {
+    const prueba = p?.prueba?.id;
+    if (prueba == null) return;
+    (Array.isArray(p.categorias) ? p.categorias : []).forEach((c) => {
+      if (c?.id != null) poner(claveCosto({ tipo: 'prueba', prueba, categoria: c.id }), c.precio);
+    });
+  });
+  return {
+    tarifa: r.tarifa
+      ? { clave: r.tarifa.clave || null, porcentaje: r.tarifa.porcentaje ?? null, texto: texto(r.tarifa.texto) }
+      : null,
+    precios,
+  };
+}
+
+// El precio de una opción, o `null` si no se sabe. Sin costos (no se pidieron,
+// o el pedido falló) devuelve `null` sin romper: la pantalla no muestra nada.
+export function precioDe(costos, destino) {
+  if (!costos || destino?.categoria == null) return null;
+  const n = costos.precios?.[claveCosto(destino)];
+  return n === undefined ? null : n;
+}
+
 // POST — el único endpoint que escribe. Un 201 es un alta confirmada SIEMPRE,
 // incluso si viene con `pruebas: null`: reintentar daría 409.
 export function crearInscripcion(payload) {
@@ -373,8 +518,16 @@ export function mapAltaCreada(r) {
     estado: i.estado,
     estadoNombre: texto(i.estado_nombre),
     rechazoFuncional: !!i.rechazo_funcional,
-    // Puede ser null con un tipo de socio raro: la pantalla no muestra "0".
+    // El precio guardado. Es null sólo si falta el porcentaje de sobretasa de
+    // la clave del socio; una prueba sin costo cargado vale 0. No se muestra:
+    // lo que el socio tiene que pagar es `pago`, abajo.
     precio: i.precio ?? null,
+    // El costo de ESTA inscripción con su estado, vencimiento y los textos de
+    // pago (mensaje + datos bancarios). `null` cuando no hay nada que abonar.
+    pago: mapPagoInscripcion(i.pago),
+    // Y el total del evento después de esta alta. `null` si el backend no lo
+    // pudo leer: el alta se hizo igual.
+    aAbonar: mapAbonar(i.a_abonar),
     // null cuando la lectura posterior al alta falló; el alta se hizo igual.
     pruebas: Array.isArray(i.pruebas)
       ? i.pruebas.map((p) => ({

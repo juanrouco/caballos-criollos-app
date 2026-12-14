@@ -16,6 +16,8 @@ export function Icon({ name, size = 20, color = '#000', stroke = 1.8 }) {
     case 'arrow': return <Svg {...p}><Path d="M9 6l6 6-6 6" /></Svg>;
     case 'arrowL': return <Svg {...p}><Path d="M15 6l-6 6 6 6" /></Svg>;
     case 'arrowUR': return <Svg {...p}><Path d="M7 17 17 7M9 7h8v8" /></Svg>;
+    case 'chevronDown': return <Svg {...p}><Path d="M6 9l6 6 6-6" /></Svg>;
+    case 'chevronUp': return <Svg {...p}><Path d="M6 15l6-6 6 6" /></Svg>;
     case 'pdf': return <Svg {...p}><Path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /><Path d="M14 3v6h6" /><Path d="M9 13h6M9 17h4" /></Svg>;
     case 'calendar': return <Svg {...p}><Rect x="3" y="5" width="18" height="16" rx="2" /><Path d="M3 10h18M8 3v4M16 3v4" /></Svg>;
     case 'pin': return <Svg {...p}><Path d="M12 21s7-6.5 7-12a7 7 0 0 0-14 0c0 5.5 7 12 7 12z" /><Circle cx="12" cy="9" r="2.5" /></Svg>;
@@ -44,6 +46,10 @@ export function Icon({ name, size = 20, color = '#000', stroke = 1.8 }) {
     // botón parecería cambiar de función en vez de cambiar de estado.
     case 'eye': return <Svg {...p}><Path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6z" /><Circle cx="12" cy="12" r="3" /></Svg>;
     case 'eyeOff': return <Svg {...p}><Path d="M3 3l18 18" /><Path d="M10.7 6.2A10.6 10.6 0 0 1 12 6c6.4 0 10 6 10 6a18.4 18.4 0 0 1-3.2 3.8" /><Path d="M6.7 8A18.4 18.4 0 0 0 2 12s3.6 6 10 6a10.3 10.3 0 0 0 4-.8" /><Path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" /></Svg>;
+    // Pagos: el billete apaisado con la moneda en el medio.
+    case 'pago': return <Svg {...p}><Rect x="2" y="6" width="20" height="12" rx="2" /><Circle cx="12" cy="12" r="2.5" /><Path d="M6 12h.01M18 12h.01" /></Svg>;
+    // Cámara: el cuerpo con la pestaña del visor y el lente.
+    case 'camera': return <Svg {...p}><Path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /><Circle cx="12" cy="12.5" r="3.5" /></Svg>;
     default: return null;
   }
 }

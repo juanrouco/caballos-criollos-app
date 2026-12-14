@@ -195,3 +195,144 @@ describe('los errores del carnet', () => {
     }
   });
 });
+
+describe('errorPago (pagos de jinetes)', () => {
+  const { errorPago, CODIGOS_PAGO } = require('../src/erroresInscripcion');
+
+  test('los códigos que se arreglan reintentando lo dicen', () => {
+    for (const code of ['pago_en_curso', 'mp_no_disponible']) {
+      expect(errorPago({ code, status: 409 }).reintentable).toBe(true);
+    }
+  });
+
+  test('los que son un no definitivo no ofrecen reintentar', () => {
+    for (const code of ['jinete_exento', 'evento_ya_pagado', 'tiene_saldo_a_favor', 'jinete_inexistente', 'evento_no_disponible']) {
+      expect(errorPago({ code, status: 409 }).reintentable).toBe(false);
+    }
+  });
+
+  test('tiene_saldo_a_favor manda a la web, que es la única que descuenta el saldo', () => {
+    const r = errorPago({ code: 'tiene_saldo_a_favor', status: 409 });
+    expect(r.texto).toMatch(/caballoscriollos\.com/);
+    expect(r.reintentable).toBe(false);
+    // El monto del saldo no se expone, así que el texto no puede prometerlo.
+    expect(r.texto).not.toMatch(/\$/);
+  });
+
+  test('el `exento` dice por qué no paga, y son dos razones distintas', () => {
+    expect(errorPago({ code: 'jinete_exento', exento: 'socio' }).texto).toMatch(/socio de la ACCC/i);
+    expect(errorPago({ code: 'jinete_exento', exento: 'bonificado' }).texto).toMatch(/bonificado/i);
+    // Sin el dato, el texto genérico sigue siendo cierto.
+    expect(errorPago({ code: 'jinete_exento' }).texto).toBe('Este jinete no paga cuota.');
+  });
+
+  test('pago_no_pendiente no se lee como un fracaso: ese pago ya se resolvió', () => {
+    const r = errorPago({ code: 'pago_no_pendiente', id: 812 });
+    expect(r.texto).toMatch(/ya se resolvió/i);
+    expect(r.reintentable).toBe(false);
+  });
+
+  test('los 403 de la cuenta valen también acá', () => {
+    expect(errorPago({ code: 'usuario_solo_web', status: 403 }).texto).toMatch(/caballoscriollos\.com/);
+    expect(errorPago({ code: 'usuario_no_habilitado', status: 403 }).reintentable).toBe(false);
+  });
+
+  test('los del servidor no le nombran al socio lo que no puede resolver', () => {
+    for (const code of ['sin_precios', 'pagos_no_configurado']) {
+      const r = errorPago({ code, status: 503 });
+      expect(r.texto).not.toMatch(/adminexpo|credencial|Mercado Pago no está/i);
+    }
+  });
+
+  test('sin respuesta HTTP se muestra el texto de la app (el fallo de red)', () => {
+    const r = errorPago(new Error('Sin conexión. Revisá tu internet e intentá de nuevo.'));
+    expect(r.texto).toMatch(/Sin conexión/);
+    expect(r.reintentable).toBe(true);
+  });
+
+  test('un 500 no muestra el detail del backend, que está escrito para quien programa', () => {
+    const r = errorPago({ status: 500, detail: 'Fatal: Call to a member function on null' });
+    expect(r.texto).not.toMatch(/Fatal/);
+    expect(r.reintentable).toBe(true);
+  });
+
+  test('el texto y el «se puede reintentar» viajan juntos, como en el carnet', () => {
+    for (const code of [...CODIGOS_PAGO, 'pago_no_pendiente', 'desconocido']) {
+      expect(Object.keys(errorPago({ code })).sort()).toEqual(['reintentable', 'texto']);
+    }
+  });
+});
+
+describe('errorAltaJinete', () => {
+  const { errorAltaJinete } = require('../src/erroresInscripcion');
+
+  test('el 400 con varios campos los devuelve todos, uno por campo', () => {
+    // Con las dos fotos ya subidas, corregir de a uno por vuelta sería caro.
+    const r = errorAltaJinete({ status: 400, code: 'entrada_invalida', campos: ['documento', 'email'] });
+    expect(r.texto).toBe('Hay datos para corregir.');
+    expect(Object.keys(r.campos)).toEqual(['documento', 'email']);
+    expect(r.campos.documento).toMatch(/11 dígitos/);
+    expect(r.campos.email).toMatch(/correo/i);
+    expect(r.reintentable).toBe(false);
+  });
+
+  test('con un solo campo, el cartel dice directamente cuál es', () => {
+    const r = errorAltaJinete({ status: 400, code: 'entrada_invalida', campos: ['fecha_nacimiento'] });
+    expect(r.texto).toMatch(/fecha de nacimiento/i);
+    expect(r.campos.fecha_nacimiento).toBe(r.texto);
+  });
+
+  test('un `campo` suelto (el shape viejo) también se marca', () => {
+    const r = errorAltaJinete({ status: 400, code: 'entrada_invalida', campo: 'documento' });
+    expect(r.campos.documento).toMatch(/11 dígitos/);
+  });
+
+  test('el documento dice CUIT/CUIL, que es lo que se equivoca', () => {
+    // El contrato pide CUIT/CUIL con verificador, no el DNI: si el texto dijera
+    // «documento» el socio vuelve a poner los ocho dígitos.
+    const r = errorAltaJinete({ status: 400, code: 'entrada_invalida', campos: ['documento'] });
+    expect(r.texto).toMatch(/CUIT\/CUIL/);
+  });
+
+  test('`jinete_existente` no invita a reintentar: hay que ir a pagarle', () => {
+    const r = errorAltaJinete({ status: 409, code: 'jinete_existente' });
+    expect(r.reintentable).toBe(false);
+    expect(r.campos).toBeNull();
+  });
+
+  test('`ocupado` sí se reintenta: es el lock de cinco segundos', () => {
+    const r = errorAltaJinete({ status: 503, code: 'ocupado' });
+    expect(r.reintentable).toBe(true);
+    expect(r.texto).toMatch(/unos segundos/i);
+  });
+
+  test('la foto grande dice el límite, y no se reintenta sola', () => {
+    const r = errorAltaJinete({ status: 413, code: 'imagen_muy_grande' });
+    expect(r.texto).toMatch(/8 MB/);
+    expect(r.reintentable).toBe(false);
+  });
+
+  test('los 403 de la cuenta se traducen igual que en el resto', () => {
+    expect(errorAltaJinete({ status: 403, code: 'usuario_solo_web' }).texto).toMatch(/caballoscriollos\.com/);
+    expect(errorAltaJinete({ status: 403, code: 'usuario_no_habilitado' }).reintentable).toBe(false);
+  });
+
+  test('un 500 aclara que no quedó nada anotado', () => {
+    // Es un alta: lo primero que el socio se pregunta es si quedó a medias.
+    const r = errorAltaJinete({ status: 500, detail: 'Internal Server Error' });
+    expect(r.texto).toMatch(/no quedó nada anotado/i);
+    expect(r.reintentable).toBe(true);
+    expect(r.texto).not.toMatch(/Internal/);
+  });
+
+  test('sin conexión se muestra el texto de la app', () => {
+    const r = errorAltaJinete(new Error('Sin conexión. Revisá tu internet e intentá de nuevo.'));
+    expect(r.texto).toMatch(/Sin conexión/);
+    expect(r.reintentable).toBe(true);
+  });
+
+  test('siempre devuelve el mismo shape', () => {
+    const r = errorAltaJinete({ status: 418 });
+    expect(Object.keys(r).sort()).toEqual(['campos', 'reintentable', 'texto']);
+  });
+});

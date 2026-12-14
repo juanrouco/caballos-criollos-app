@@ -15,11 +15,14 @@ jest.mock('../../src/api', () => {
     fetchInscripciones: jest.fn(),
     fetchInscripcion: jest.fn(),
     fetchCertificado: jest.fn(),
+    fetchCertificadoParticipacion: jest.fn(),
     bajaInscripcion: jest.fn(),
     descargarCertificadoPdf: jest.fn(),
+    descargarParticipacionPdf: jest.fn(),
     mapListado: insc.mapListado,
     mapInscripcion: insc.mapInscripcion,
     mapCertificado: insc.mapCertificado,
+    mapCertificadoParticipacion: insc.mapCertificadoParticipacion,
     mapBaja: insc.mapBaja,
   };
 });
@@ -54,10 +57,39 @@ const INSCRIPCION = {
 const LISTADO = {
   abiertas: [
     { evento: { id: 1201, nombre: 'Expo Palermo 2026', inscripcion_hasta: '2026-07-01' },
-      inscripciones: [{ ...INSCRIPCION, id: 185901, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' } }] },
+      inscripciones: [{ ...INSCRIPCION, id: 185901, participacion: true, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' } }] },
     { evento: { id: 1300, nombre: 'Rural de Córdoba 2026', inscripcion_hasta: '2026-08-01' }, inscripciones: [] },
   ],
   cerradas: [INSCRIPCION],
+};
+
+const PARTICIPACION = {
+  numero: 185901,
+  evento: { id: 1201, nombre: 'Expo Palermo 2026', desde: '2026-07-20', hasta: '2026-07-26' },
+  animal: { id: 'exis:1', nombre: 'LA TROPILLA', sba: '9059101', pelo: 'Gateado' },
+  pedigri: { padre: { nombre: 'EL PADRE' }, madre: { nombre: 'LA MADRE' } },
+  criador: 'La Ñandú', propietario: 'Juan Pérez', expositor: 'Juan Pérez',
+  resultados: {
+    morfologia: {
+      gran_campeonato: [], campeonato: [],
+      categorias: [{
+        id: 10, nombre: 'Categ. 17 - Caballo Menor',
+        subcategorias: [{ numero: 1, premios: [{ premio: { id: 11, nombre: '1er Premio' }, puntaje: 23, unidad: 'PES' }] }],
+      }],
+    },
+    rodeos: {
+      pruebas: [{
+        prueba: { id: 2, nombre: 'Rodeos' }, categoria: { id: 312, nombre: 'Final Adulta' }, clasificacion: 'Final',
+        yuntas: [{ puesto: { general: 1 }, totales: { dia1: 60, dia2: 61 }, unidad: 'puntos', pareja: { propio: 'LA TROPILLA', otro: 'EL COMPAÑERO' } }],
+      }],
+    },
+    aparte_campero: {
+      pruebas: [{
+        prueba: { id: 6, nombre: 'Aparte Campero' }, categoria: { id: 15, nombre: 'A' },
+        equipos: [{ puesto: 1, equipo: { id: 1, nombre: 'Los Frasqueados' }, tiempo: 80, unidad: 'min:seg' }],
+      }],
+    },
+  },
 };
 
 const renderPantalla = (onBack = jest.fn()) => render(
@@ -81,8 +113,10 @@ beforeEach(() => {
   api.fetchInscripciones.mockReset();
   api.fetchInscripcion.mockReset();
   api.fetchCertificado.mockReset();
+  api.fetchCertificadoParticipacion.mockReset();
   api.bajaInscripcion.mockReset();
   api.descargarCertificadoPdf.mockReset();
+  api.descargarParticipacionPdf.mockReset();
   descargas.descargarArchivo.mockClear();
   descargas.compartirArchivo.mockClear();
   api.fetchInscripciones.mockResolvedValue(LISTADO);
@@ -99,6 +133,9 @@ beforeEach(() => {
   });
   api.descargarCertificadoPdf.mockImplementation((id, descargar) =>
     descargar('https://api/x.pdf', { Authorization: 'Bearer acc1' }));
+  api.fetchCertificadoParticipacion.mockResolvedValue({ certificado_participacion: PARTICIPACION });
+  api.descargarParticipacionPdf.mockImplementation((id, descargar) =>
+    descargar('https://api/p.pdf', { Authorization: 'Bearer acc1' }));
 });
 
 describe('InscripcionesScreen', () => {
@@ -541,5 +578,288 @@ describe('InscripcionesScreen — eliminar una inscripción', () => {
     fireEvent.press(utils.getByText('Eliminar inscripción'));
     fireEvent.press(await utils.findByLabelText('Aceptar que se elimina'));
     expect(await utils.findByText(/sólo desde caballoscriollos\.com/)).toBeTruthy();
+  });
+});
+
+// El costo de la inscripción y su estado de pago (plan del backend
+// `docs/plan-pago-en-alta.md`, piezas B-2 y B-3). El `pago` es de cada
+// inscripción; el total del evento y los textos para transferir son del grupo.
+describe('InscripcionesScreen — el costo y el estado del pago', () => {
+  const PAGO = {
+    importe: 1255.5, en_espera: 0, estado: 'pendiente', estado_nombre: 'Pendiente - vence el 13/12/2026',
+    vence: '2026-12-13', pagado: null,
+  };
+  const TEXTOS = {
+    origen: 'global', formato: 'html',
+    mensaje: 'Transferí a la cuenta de la ACCC.', datos_bancarios: 'Banco Nación - CBU 2850100',
+    mensaje_html: '<p>Transferí a la cuenta de la ACCC.</p>',
+    datos_bancarios_html: '<p><strong>Banco Nación</strong></p><ul><li>CBU 2850100</li></ul>',
+  };
+  const grupo = (extra) => ({
+    abiertas: [{
+      evento: { id: 1201, nombre: 'Expo Palermo 2026', inscripcion_hasta: '2026-07-01' },
+      inscripciones: [{ ...INSCRIPCION, id: 185901, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' }, pago: PAGO }],
+      ...extra,
+    }],
+    cerradas: [],
+  });
+
+  beforeEach(async () => {
+    await SecureStore.setItemAsync('auth.sesion', JSON.stringify(SESION));
+  });
+
+  test('el importe y el estado del pago van al lado del estado de la inscripción', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo());
+    const { findByText, getByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(getByText('Definitiva')).toBeTruthy();            // el estado de la inscripción
+    expect(getByText('$ 1.255,50')).toBeTruthy();            // el costo
+    expect(getByText('Pendiente - vence el 13/12/2026')).toBeTruthy();   // el estado del pago
+  });
+
+  test('una inscripción pagada lo dice, con el texto del servidor', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo({
+      inscripciones: [{ ...INSCRIPCION, id: 185901, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' },
+        pago: { ...PAGO, estado: 'pagada', estado_nombre: 'Pago', pagado: 1255.5, vence: null } }],
+    }));
+    const { findByText, getByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(getByText('Pago')).toBeTruthy();
+    expect(getByText('$ 1.255,50')).toBeTruthy();
+  });
+
+  test('sin nada que abonar no se pinta un «$ 0»', async () => {
+    // `pago: null` es justamente el caso de costo 0: no hay que pagarle nada a
+    // la ACCC, y un importe en cero haría buscar un pago que no existe.
+    api.fetchInscripciones.mockResolvedValue(grupo({
+      inscripciones: [{ ...INSCRIPCION, id: 185901, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' }, pago: null }],
+    }));
+    const { findByText, queryByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(queryByText('$ 0,00')).toBeNull();
+    expect(queryByText('Cómo pagar')).toBeNull();
+  });
+
+  test('el total del evento se muestra cuando dice más que los importes de las filas', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo({
+      inscripciones: [
+        { ...INSCRIPCION, id: 185901, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' }, pago: PAGO },
+        { ...INSCRIPCION, id: 185902, animal: { ...INSCRIPCION.animal, nombre: 'EL OMBÚ' }, pago: PAGO },
+      ],
+      a_abonar: { total: 2511, pagado: 0, saldo: 2511, en_espera: 0, pruebas_en_espera: 0, inscripciones: 2, mostrar: { saldo: true, textos: true, espera: false } },
+    }));
+    const { findByText, getByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(getByText('$ 2.511,00')).toBeTruthy();
+    expect(getByText(/Total a abonar por el evento/)).toBeTruthy();
+  });
+
+  test('con una sola inscripción el total no se repite', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo({
+      a_abonar: { total: 1255.5, pagado: 0, saldo: 1255.5, en_espera: 0, pruebas_en_espera: 0, inscripciones: 1, mostrar: { saldo: true, textos: false, espera: false } },
+    }));
+    const { findByText, queryByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(queryByText(/Total a abonar por el evento/)).toBeNull();
+  });
+
+  test('los datos bancarios están plegados y se abren desde el listado', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo({
+      a_abonar: { total: 1255.5, pagado: 0, saldo: 1255.5, en_espera: 0, pruebas_en_espera: 0, inscripciones: 1, mostrar: { saldo: true, textos: true, espera: false } },
+      datos_pago: TEXTOS,
+    }));
+    const { findByText, getByText, queryByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(queryByText('CBU 2850100')).toBeNull();
+    fireEvent.press(getByText('Cómo pagar'));
+    expect(getByText('Transferí a la cuenta de la ACCC.')).toBeTruthy();
+    expect(getByText('DATOS PARA LA TRANSFERENCIA')).toBeTruthy();
+    expect(getByText('Banco Nación')).toBeTruthy();   // el <strong> del HTML saneado
+    expect(getByText('CBU 2850100')).toBeTruthy();
+  });
+
+  test('la lista de espera se avisa con lo que no suma', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo({
+      a_abonar: { total: 1255.5, pagado: 0, saldo: 1255.5, en_espera: 1000, pruebas_en_espera: 1, inscripciones: 1, mostrar: { saldo: true, textos: false, espera: true } },
+    }));
+    const { findByText, getByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    expect(getByText(/1 prueba en lista de espera por \$ 1\.000,00/)).toBeTruthy();
+  });
+
+  test('el detalle muestra el importe, el estado y los datos para transferir', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo());
+    api.fetchInscripcion.mockResolvedValue({
+      inscripcion: { ...INSCRIPCION, id: 185901, pago: { ...PAGO, textos: TEXTOS } },
+    });
+    const { findByText, getByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    fireEvent.press(getByText('LA TROPILLA'));
+    await findByText('Pruebas');
+    expect(getByText('A ABONAR')).toBeTruthy();
+    expect(getByText('$ 1.255,50')).toBeTruthy();
+    expect(getByText('Pendiente - vence el 13/12/2026')).toBeTruthy();
+    expect(getByText('Transferí a la cuenta de la ACCC.')).toBeTruthy();
+    expect(getByText('CBU 2850100')).toBeTruthy();
+  });
+
+  test('una pagada no pide transferir, aunque el servidor mande los textos', async () => {
+    // `hayQuePagar` decide: los textos sólo van en los estados donde la ACCC
+    // está esperando la plata.
+    api.fetchInscripciones.mockResolvedValue(grupo());
+    api.fetchInscripcion.mockResolvedValue({
+      inscripcion: { ...INSCRIPCION, id: 185901, pago: { ...PAGO, estado: 'pagada', estado_nombre: 'Pago', pagado: 1255.5, textos: TEXTOS } },
+    });
+    const { findByText, getByText, queryByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    fireEvent.press(getByText('LA TROPILLA'));
+    await findByText('Pruebas');
+    expect(getByText('IMPORTE')).toBeTruthy();
+    expect(queryByText('DATOS PARA LA TRANSFERENCIA')).toBeNull();
+  });
+
+  test('un detalle sin pago no muestra el bloque', async () => {
+    api.fetchInscripciones.mockResolvedValue(grupo());
+    api.fetchInscripcion.mockResolvedValue({ inscripcion: { ...INSCRIPCION, id: 185901, pago: null } });
+    const { findByText, getByText, queryByText } = renderPantalla();
+    await findByText('LA TROPILLA');
+    fireEvent.press(getByText('LA TROPILLA'));
+    await findByText('Pruebas');
+    expect(queryByText('A ABONAR')).toBeNull();
+    expect(queryByText('IMPORTE')).toBeNull();
+  });
+});
+
+describe('InscripcionesScreen — certificado de participación', () => {
+  test('el botón aparece sólo cuando el listado dice que hay méritos', async () => {
+    // `participacion` viene SÓLO en el listado (el detalle no lo trae), así que
+    // esto también prueba que la pantalla lo arrastra hasta el detalle.
+    const { getByText, findByText, queryByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    expect(await findByText('Ver certificado')).toBeTruthy();
+    expect(queryByText('Ver certificado de participación')).toBeTruthy();
+  });
+
+  test('sin méritos cargados el botón no está', async () => {
+    api.fetchInscripciones.mockResolvedValue({
+      abiertas: [{ evento: { id: 1201, nombre: 'Expo Palermo 2026' },
+        inscripciones: [{ ...INSCRIPCION, id: 185901, participacion: false, animal: { ...INSCRIPCION.animal, nombre: 'LA TROPILLA' } }] }],
+      cerradas: [],
+    });
+    const { getByText, findByText, queryByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    expect(await findByText('Ver certificado')).toBeTruthy();
+    expect(queryByText('Ver certificado de participación')).toBeNull();
+    expect(api.fetchCertificadoParticipacion).not.toHaveBeenCalled();
+  });
+
+  test('muestra cada mérito con las etiquetas del PDF', async () => {
+    const { getByText, findByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+
+    expect(await findByText('Méritos')).toBeTruthy();
+    expect(api.fetchCertificadoParticipacion).toHaveBeenCalledWith(185901);
+    // Morfología: el puntaje de mérito con su unidad, la que manda la API.
+    expect(getByText('Morfología · Categ. 17 - Caballo Menor')).toBeTruthy();
+    expect(getByText('1er Premio · Puntaje: 23 PES')).toBeTruthy();
+    // Rodeos: los dos días sumados como los escribe el PDF, y la yunta con el
+    // animal de esta inscripción primero.
+    expect(getByText('Rodeos · Final Adulta')).toBeTruthy();
+    expect(getByText('Puesto 1 · Total: 60 + 61 puntos · Yunta: LA TROPILLA y EL COMPAÑERO · Final')).toBeTruthy();
+    // Aparte campero: el tiempo viene en segundos y se escribe m:ss. La unidad
+    // (`min:seg`) no se escribe: el valor y el «Tiempo:» ya la dicen.
+    expect(getByText('Puesto 1 · Tiempo: 1:20 · Equipo: Los Frasqueados')).toBeTruthy();
+    // El encabezado trae las fechas del evento, que el de inscripción no tiene.
+    expect(getByText('20/07/2026 al 26/07/2026')).toBeTruthy();
+  });
+
+  test('un día sin cargar se escribe «—» y no cero', async () => {
+    api.fetchCertificadoParticipacion.mockResolvedValue({
+      certificado_participacion: {
+        ...PARTICIPACION,
+        resultados: {
+          rodeos: { pruebas: [{ prueba: { id: 2, nombre: 'Rodeos' }, categoria: { id: 1, nombre: 'A' },
+            yuntas: [{ puesto: { general: null }, totales: { dia1: 88.5, dia2: null }, unidad: 'puntos' }] }] },
+        },
+      },
+    });
+    const { getByText, findByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+    expect(await findByText('Total: 88.5 + — puntos')).toBeTruthy();
+  });
+
+  test('presente sin premio igual es un mérito', async () => {
+    api.fetchCertificadoParticipacion.mockResolvedValue({
+      certificado_participacion: {
+        ...PARTICIPACION,
+        resultados: { morfologia: { categorias: [{ id: 10, nombre: 'Categ. 17',
+          subcategorias: [{ numero: 1, premios: [{ premio: null, puntaje: null }] }] }] } },
+      },
+    });
+    const { getByText, findByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+    expect(await findByText('Presente')).toBeTruthy();
+  });
+
+  test('el 409 cuenta por qué no hay certificado y no ofrece reintentar', async () => {
+    // Es el veredicto del backend, no una falla: reintentar no cambia nada.
+    api.fetchCertificadoParticipacion.mockRejectedValue(
+      new ApiError({ path: '/x', status: 409, code: 'sin_certificado', motivo: 'sin_resultados', detail: 'x' }),
+    );
+    const { getByText, findByText, queryByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+
+    expect(await findByText('Esta inscripción todavía no tiene resultados cargados.')).toBeTruthy();
+    expect(queryByText('Reintentar')).toBeNull();
+  });
+
+  test('el 409 ambigua manda a la Asociación', async () => {
+    api.fetchCertificadoParticipacion.mockRejectedValue(
+      new ApiError({ path: '/x', status: 409, code: 'sin_certificado', motivo: 'ambigua', detail: 'x' }),
+    );
+    const { getByText, findByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+    expect(await findByText(/otra inscripción con resultados en el mismo evento/)).toBeTruthy();
+  });
+
+  test('un error de verdad sí se puede reintentar', async () => {
+    api.fetchCertificadoParticipacion.mockRejectedValue(
+      new ApiError({ path: '/x', status: 503, code: 'base_no_disponible', detail: 'La base no responde' }),
+    );
+    const { getByText, findByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+    expect(await findByText('La base no responde')).toBeTruthy();
+    expect(getByText('Reintentar')).toBeTruthy();
+  });
+
+  test('comparte el PDF de participación, no el de inscripción', async () => {
+    const { getByText, findByText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+    fireEvent.press(await findByText('Compartir PDF'));
+    await findByText('Compartir PDF'); // vuelve del estado "bajando"
+
+    expect(api.descargarParticipacionPdf).toHaveBeenCalledWith(185901, expect.any(Function));
+    expect(api.descargarCertificadoPdf).not.toHaveBeenCalled();
+    expect(descargas.descargarArchivo).toHaveBeenCalledWith(
+      'https://api/p.pdf', { Authorization: 'Bearer acc1' }, 'participacion-185901.pdf',
+    );
+  });
+
+  test('la flecha de arriba vuelve al detalle y el título dice Participación', async () => {
+    const { getByText, findByText, getByLabelText } = await renderLogueada();
+    fireEvent.press(getByText('LA TROPILLA'));
+    fireEvent.press(await findByText('Ver certificado de participación'));
+    expect(await findByText('Participación')).toBeTruthy();
+
+    fireEvent.press(getByLabelText('Volver'));
+    // Vuelve al detalle CON el flag: si se perdiera, el botón no estaría.
+    expect(await findByText('Ver certificado de participación')).toBeTruthy();
   });
 });

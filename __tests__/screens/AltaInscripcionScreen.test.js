@@ -4,7 +4,12 @@ import { Keyboard, ScrollView } from 'react-native';
 
 jest.mock('../../src/api', () => {
   const alta = jest.requireActual('../../src/api/alta');
+  const jinetes = jest.requireActual('../../src/api/jinetes');
   return {
+    // El alta de un jinete nuevo se ofrece desde el buscador del paso 5.
+    altaJinete: jest.fn(),
+    mapJineteCreado: jinetes.mapJineteCreado,
+    cuitValido: jinetes.cuitValido,
     fetchEventosAlta: jest.fn(),
     buscarAnimalesAlta: jest.fn(),
     fetchOpcionesAlta: jest.fn(),
@@ -19,6 +24,18 @@ jest.mock('../../src/api', () => {
     companieroAPayload: alta.companieroAPayload,
     integranteAPayload: alta.integranteAPayload,
     crearInscripcion: jest.fn(),
+    // El resumen cotiza antes de confirmar: la ficha del animal da el número
+    // de propietario y con eso se pide el precio.
+    fetchAnimal: jest.fn(),
+    cotizarInscripcion: jest.fn(),
+    cuerpoCotizacion: alta.cuerpoCotizacion,
+    mapCotizacion: alta.mapCotizacion,
+    propietarioDelAnimal: alta.propietarioDelAnimal,
+    // Y la participación muestra el costo de cada opción, por el mismo camino:
+    // la ficha del animal da el propietario y con eso se piden los costos.
+    fetchCostosEvento: jest.fn(),
+    mapCostos: alta.mapCostos,
+    precioDe: alta.precioDe,
     fetchAnimalPedigree: jest.fn(),
     fetchAlertasAlta: jest.fn(),
     fetchCabanias: jest.fn(),
@@ -29,6 +46,18 @@ jest.mock('../../src/api', () => {
     mapJinete: alta.mapJinete,
     mapAltaCreada: alta.mapAltaCreada,
     animalAPayload: alta.animalAPayload,
+    // El alta monta PagoJineteScreen (el «Pagar la cuota» del jinete impago),
+    // que importa del mismo barrel: sin esto, abrirlo revienta con «no es una
+    // función». El flujo del pago se prueba en PagoJineteScreen.test.js.
+    buscarJinetePago: jest.fn(),
+    fetchOpcionesPago: jest.fn(),
+    crearPago: jest.fn(),
+    fetchPago: jest.fn(),
+    esperarAcreditacion: jest.fn(),
+    mapJinetePago: jest.requireActual('../../src/api/pagos').mapJinetePago,
+    mapOpcionesPago: jest.requireActual('../../src/api/pagos').mapOpcionesPago,
+    mapPagoCreado: jest.requireActual('../../src/api/pagos').mapPagoCreado,
+    mapPago: jest.requireActual('../../src/api/pagos').mapPago,
   };
 });
 
@@ -50,6 +79,29 @@ const OPCIONES = {
       categorias: [{ id: 12, nombre: 'Mayor', habilitada: true, cupo: 30, ocupacion: 12, lista_espera: false }] },
     { prueba: { id: 2, nombre: 'Paleteada' }, modalidad: 'yunta',
       categorias: [{ id: 7, nombre: 'Mayor', habilitada: true, cupo: 20, ocupacion: 1, lista_espera: false }] },
+  ],
+};
+
+// La cotización que contesta el servidor por default: el caso de
+// `hastaConfirmar` (sólo morfología), con la tarifa del propietario.
+const COTIZACION = {
+  evento: 9059001, propietario: '4000',
+  tarifa: { clave: 'ACTIVO', porcentaje: 0, texto: 'Socio Activo (por el propietario Nº 4000)' },
+  morfologia: { categoria: 12, precio: 15000 }, tipo_aptitud: null, pruebas: [], total: 15000,
+};
+
+// Los costos del evento para ese propietario: lo que se muestra al lado de
+// cada opción mientras se elige.
+const COSTOS = {
+  evento: 9059001, propietario: '4000',
+  tarifa: { clave: 'ACTIVO', porcentaje: 0, texto: 'Socio Activo (por el propietario Nº 4000)' },
+  morfologia: [{ categoria: { id: 12, nombre: 'Potrancas' }, precio: 15000 }],
+  tipo_aptitud: [],
+  pruebas: [
+    { prueba: { id: 1, nombre: 'Rienda' }, modalidad: 'individual',
+      categorias: [{ id: 12, nombre: 'Mayor', propia: false, precio: 8000 }] },
+    { prueba: { id: 2, nombre: 'Paleteada' }, modalidad: 'yunta',
+      categorias: [{ id: 7, nombre: 'Mayor', propia: false, precio: 12000 }] },
   ],
 };
 
@@ -100,6 +152,11 @@ async function ponerJinete(utils, etiqueta = 'Elegir jinete') {
 
 beforeEach(() => {
   api.fetchEventosAlta.mockReset().mockResolvedValue([EVENTO]);
+  api.fetchAnimal.mockReset().mockResolvedValue(
+    { id: 'exis:9059010', nombre: 'LA ÑANDÚ', propietario: { numero: '4000', nombre: 'LA CABAÑA' } },
+  );
+  api.cotizarInscripcion.mockReset().mockResolvedValue(COTIZACION);
+  api.fetchCostosEvento.mockReset().mockResolvedValue(COSTOS);
   api.buscarAnimalesAlta.mockReset().mockResolvedValue([ANIMAL]);
   api.fetchOpcionesAlta.mockReset().mockResolvedValue(OPCIONES);
   api.buscarJinetes.mockReset().mockResolvedValue([
@@ -1298,6 +1355,56 @@ describe('AltaInscripcionScreen — jinete', () => {
     // No lo eligió: sigue en el buscador.
     expect(utils.getByLabelText('Apellido')).toBeTruthy();
   });
+
+  test('pero se le puede pagar ahí mismo: «Realizar Pago», como en la web', async () => {
+    // La fila está deshabilitada, así que este botón es el único toque que
+    // acepta. El flujo del pago se prueba en PagoJineteScreen.test.js.
+    api.buscarJinetes.mockResolvedValue([
+      { id: 7, nombre: 'Ana', apellido: 'Gómez', documento: '123', tiene_deuda: true },
+    ]);
+    const utils = renderAlta();
+    await hastaJinete(utils);
+    fireEvent.changeText(utils.getByLabelText('Apellido'), 'Gómez');
+    fireEvent.press(utils.getByText('Buscar'));
+    expect(await utils.findByLabelText('Realizar Pago de Gómez Ana')).toBeTruthy();
+  });
+
+  test('si el jinete no existe, se lo puede dar de alta ahí mismo', async () => {
+    // Que no aparezca es justo cuando el socio sabe que hay que crearlo; el
+    // formulario está probado en AltaJineteScreen.test.js.
+    api.buscarJinetes.mockResolvedValue([]);
+    const utils = renderAlta();
+    await hastaJinete(utils);
+    fireEvent.changeText(utils.getByLabelText('Apellido'), 'Nadie');
+    fireEvent.press(utils.getByText('Buscar'));
+    await utils.findByText('No encontramos jinetes con esos datos.');
+    fireEvent.press(utils.getByText('Dar de alta un jinete'));
+    expect(await utils.findByText('Nuevo jinete')).toBeTruthy();
+  });
+
+  test('a los domadores no se les ofrece el alta: no está en el contrato', async () => {
+    api.buscarDomadores.mockResolvedValue([]);
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByLabelText('Rienda · Mayor'));
+    fireEvent.press(await utils.findByText('Elegir domador (opcional)'));
+    fireEvent.changeText(await utils.findByLabelText('Apellido'), 'Nadie');
+    fireEvent.press(utils.getByText('Buscar'));
+    await utils.findByText('No encontramos domadores con esos datos.');
+    expect(utils.queryByText('Dar de alta un jinete')).toBeNull();
+  });
+
+  test('un jinete sin deuda no ofrece pagar nada', async () => {
+    api.buscarJinetes.mockResolvedValue([
+      { id: 7, nombre: 'Ana', apellido: 'Gómez', documento: '123', tiene_deuda: false },
+    ]);
+    const utils = renderAlta();
+    await hastaJinete(utils);
+    fireEvent.changeText(utils.getByLabelText('Apellido'), 'Gómez');
+    fireEvent.press(utils.getByText('Buscar'));
+    await utils.findByText('Gómez Ana');
+    expect(utils.queryByText('Realizar Pago')).toBeNull();
+  });
 });
 
 describe('AltaInscripcionScreen — confirmación', () => {
@@ -1448,15 +1555,78 @@ describe('AltaInscripcionScreen — confirmación', () => {
     });
   });
 
-  test('un 201 muestra el número de inscripción, sin importes', async () => {
-    // El 201 trae `precio`, pero el comprobante no lo muestra: el precio de la
-    // base no es el que el socio termina pagando.
+  test('un 201 sin `pago` muestra el número de inscripción y ningún importe', async () => {
+    // El `precio` del 201 es el de la base y no se muestra nunca: lo que el
+    // socio tiene que pagar es `pago`, y acá la API no lo mandó (sin costo, o
+    // un backend viejo).
     const utils = renderAlta();
     await hastaConfirmar(utils);
     fireEvent.press(utils.getByText('Confirmar inscripción'));
     expect(await utils.findByText('Inscripción N° 185901')).toBeTruthy();
     expect(utils.getByText('Definitiva')).toBeTruthy();
     expect(utils.queryByText('$ 2151')).toBeNull();
+    expect(utils.queryByText(/\$/)).toBeNull();
+    // Con `precio` 2151 tampoco se afirma que no hay nada que abonar: no se
+    // sabe, y decirlo sería mentir.
+    expect(utils.queryByText(/No hay nada que abonar/)).toBeNull();
+  });
+
+  test('con costo, el comprobante dice cuánto es y cómo transferir', async () => {
+    api.crearInscripcion.mockResolvedValue({
+      inscripcion: {
+        id: 185904, estado: 1, estado_nombre: 'Definitiva', precio: 125500.5, pruebas: [],
+        pago: {
+          importe: 125500.5, en_espera: 0, estado: 'pendiente', estado_nombre: 'Pendiente - vence el 13/12/2026',
+          vence: '2026-12-13', pagado: null,
+          textos: {
+            origen: 'global', formato: 'html',
+            mensaje: 'Transferí a la cuenta de la ACCC.', datos_bancarios: 'Banco Nación - CBU 2850100',
+            mensaje_html: '<p>Transferí a la cuenta de la ACCC.</p>',
+            datos_bancarios_html: '<p><strong>Banco Nación</strong></p><ul><li>CBU 2850100</li></ul>',
+          },
+        },
+        a_abonar: { total: 125500.5, pagado: 0, saldo: 125500.5, en_espera: 0, pruebas_en_espera: 0, inscripciones: 1, mostrar: { saldo: true, textos: true, espera: false } },
+      },
+    });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+    fireEvent.press(utils.getByText('Confirmar inscripción'));
+    expect(await utils.findByText('Inscripción N° 185904')).toBeTruthy();
+    expect(utils.getByText('A ABONAR')).toBeTruthy();
+    expect(utils.getByText('$ 125.500,50')).toBeTruthy();
+    expect(utils.getByText('Pendiente - vence el 13/12/2026')).toBeTruthy();
+    expect(utils.getByText('Transferí a la cuenta de la ACCC.')).toBeTruthy();
+    expect(utils.getByText('DATOS PARA LA TRANSFERENCIA')).toBeTruthy();
+    expect(utils.getByText('CBU 2850100')).toBeTruthy();
+    // Con una sola inscripción, el total del evento repetiría el importe.
+    expect(utils.queryByText(/pendientes en total/)).toBeNull();
+  });
+
+  test('con otra inscripción en el mismo evento, también el total pendiente', async () => {
+    api.crearInscripcion.mockResolvedValue({
+      inscripcion: {
+        id: 185905, estado: 1, estado_nombre: 'Definitiva', precio: 1000, pruebas: [],
+        pago: { importe: 1000, en_espera: 0, estado: 'pendiente', estado_nombre: 'Pendiente', vence: null, pagado: null, textos: null },
+        a_abonar: { total: 2500, pagado: 0, saldo: 2500, en_espera: 0, pruebas_en_espera: 0, inscripciones: 2, mostrar: { saldo: true, textos: true, espera: false } },
+      },
+    });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+    fireEvent.press(utils.getByText('Confirmar inscripción'));
+    await utils.findByText('Inscripción N° 185905');
+    // El monto va en la misma línea, así que la frase entera lo lleva adentro.
+    expect(utils.getByText(/Por este evento tenés \$ 2\.500,00 pendientes en total/)).toBeTruthy();
+  });
+
+  test('sin costo se dice con palabras, no con un cero', async () => {
+    api.crearInscripcion.mockResolvedValue({
+      inscripcion: { id: 185906, estado: 1, estado_nombre: 'Definitiva', precio: 0, pruebas: [], pago: null, a_abonar: null },
+    });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+    fireEvent.press(utils.getByText('Confirmar inscripción'));
+    await utils.findByText('Inscripción N° 185906');
+    expect(utils.getByText('No hay nada que abonar a la ACCC por esta inscripción.')).toBeTruthy();
     expect(utils.queryByText(/\$/)).toBeNull();
   });
 
@@ -2186,5 +2356,213 @@ describe('AltaInscripcionScreen — la yunta y el equipo ya declarados', () => {
       expect(api.fetchEquipos).not.toHaveBeenCalled();
       utils.unmount();
     }
+  });
+});
+
+// El resumen dice cuánto sale la inscripción ANTES de confirmar: la API cotiza
+// la elección con la misma regla con que el alta guarda el precio.
+//
+// Dos cosas que no son estéticas: el número de propietario sale de la ficha del
+// animal (ninguna lectura del alta lo trae), y la cotización NO puede bloquear
+// el alta — si falla, el resumen queda como estaba y se confirma igual.
+describe('AltaInscripcionScreen — costo en el resumen', () => {
+  async function hastaConfirmar(utils) {
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByText('No participa')); // activa morfología
+    await ponerJinete(utils);
+    fireEvent.press(utils.getByText('Continuar'));
+    await utils.findByText('Confirmar inscripción');
+  }
+
+  // Un selector de jinete por participación: se llenan de a uno, porque con
+  // dos elegidas hay dos «Elegir jinete» en pantalla.
+  async function ponerJinetes(utils) {
+    while (utils.queryAllByText('Elegir jinete').length > 0) {
+      fireEvent.press(utils.queryAllByText('Elegir jinete')[0]);
+      await utils.findByLabelText('Apellido');
+      fireEvent.changeText(utils.getByLabelText('Apellido'), 'Gómez');
+      fireEvent.press(utils.getByText('Buscar'));
+      fireEvent.press(await utils.findByText('Gómez Ana'));
+      await utils.findByText('Pruebas');
+    }
+  }
+
+  test('muestra el total y la tarifa con la que se calculó', async () => {
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+
+    expect(await utils.findByText('$ 15.000,00')).toBeTruthy();
+    expect(utils.getByText('Total')).toBeTruthy();
+    // La tarifa explica por qué ese precio y no otro: es la del propietario del
+    // animal, no la de la cuenta.
+    expect(utils.getByText('Socio Activo (por el propietario Nº 4000)')).toBeTruthy();
+  });
+
+  test('cotiza con el propietario de la ficha del animal y la categoría elegida', async () => {
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+    await utils.findByText('$ 15.000,00');
+
+    expect(api.fetchAnimal).toHaveBeenCalledWith('exis:9059010');
+    expect(api.cotizarInscripcion).toHaveBeenCalledWith({
+      evento: 9059001,
+      propietario: '4000',
+      morfologia: { categoria: 12 },
+      tipo_aptitud: null,
+      pruebas: [],
+    });
+  });
+
+  test('con más de una participación muestra el detalle, no sólo el total', async () => {
+    api.cotizarInscripcion.mockResolvedValue({
+      ...COTIZACION,
+      pruebas: [{ prueba: 1, categoria: 12, precio: 8250.5 }],
+      total: 23250.5,
+    });
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByText('No participa'));
+    fireEvent.press(utils.getByLabelText('Rienda · Mayor'));
+    await ponerJinetes(utils);
+    fireEvent.press(utils.getByText('Continuar'));
+    await utils.findByText('Confirmar inscripción');
+
+    expect(await utils.findByText('$ 23.250,50')).toBeTruthy();
+    expect(utils.getByText('$ 15.000,00')).toBeTruthy();
+    expect(utils.getByText('$ 8.250,50')).toBeTruthy();
+    expect(api.cotizarInscripcion).toHaveBeenCalledWith(expect.objectContaining({
+      morfologia: { categoria: 12 },
+      pruebas: [{ prueba: 1, categoria: 12 }],
+    }));
+  });
+
+  test('un total 0 dice que no hay nada que abonar, sin inventar un «$ 0»', async () => {
+    api.cotizarInscripcion.mockResolvedValue({
+      ...COTIZACION, morfologia: { categoria: 12, precio: 0 }, total: 0,
+    });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+
+    expect(await utils.findByText('Sin costo')).toBeTruthy();
+    expect(utils.getByText('No hay nada que abonar a la ACCC')).toBeTruthy();
+    expect(utils.queryByText('Total')).toBeNull();
+  });
+
+  test('sin el porcentaje de la tarifa el importe lo confirma la ACCC', async () => {
+    // Costo-faltante P-1: la API contesta 200 con cada precio y el total en
+    // null. Mostrar «$ 0,00» ahí sería mentir.
+    api.cotizarInscripcion.mockResolvedValue({
+      ...COTIZACION,
+      tarifa: { clave: 'ACTIVO', porcentaje: null, texto: 'Socio Activo' },
+      morfologia: { categoria: 12, precio: null }, total: null,
+    });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+
+    expect(await utils.findByText('Lo confirma la ACCC')).toBeTruthy();
+    expect(utils.queryByText('$ 0,00')).toBeNull();
+  });
+
+  test('si la cotización falla no se muestra costo y la inscripción se confirma igual', async () => {
+    // Es el caso de una API sin la ruta (404) y el de un propietario que no
+    // matchea por texto. El socio no tiene por qué quedarse sin inscribir.
+    api.cotizarInscripcion.mockRejectedValue(new ApiError(404, 'no_encontrada', 'Ruta no encontrada'));
+    api.crearInscripcion.mockResolvedValue({ inscripcion: { id: 7, estado: 1, estado_nombre: 'Definitiva' } });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+
+    expect(utils.queryByText('Costo')).toBeNull();
+    fireEvent.press(utils.getByText('Confirmar inscripción'));
+    expect(await utils.findByText('Inscripción confirmada')).toBeTruthy();
+  });
+
+  test('un animal sin número de propietario no dispara la cotización', async () => {
+    api.fetchAnimal.mockResolvedValue({ id: 'exis:9059010', propietario: null });
+    const utils = renderAlta();
+    await hastaConfirmar(utils);
+
+    expect(api.cotizarInscripcion).not.toHaveBeenCalled();
+    expect(utils.queryByText('Costo')).toBeNull();
+  });
+
+  test('avisa que la prueba en lista de espera no se suma al importe a abonar', async () => {
+    // El total de la cotización la incluye (no sabe si va a entrar), pero el
+    // `a_abonar` del alta la descuenta: sin el aviso, el número de arriba
+    // parecería lo que hay que pagar.
+    api.fetchOpcionesAlta.mockResolvedValue({
+      ...OPCIONES,
+      pruebas: [{ prueba: { id: 5, nombre: 'Freno de Oro' }, modalidad: 'individual',
+        categorias: [{ id: 50, nombre: 'Mayor', habilitada: true, cupo: 10, ocupacion: 10, lista_espera: true }] }],
+    });
+    api.cotizarInscripcion.mockResolvedValue({
+      ...COTIZACION, morfologia: null, pruebas: [{ prueba: 5, categoria: 50, precio: 9000 }], total: 9000,
+    });
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    fireEvent.press(utils.getByLabelText('Freno de Oro · Mayor'));
+    await ponerJinetes(utils);
+    fireEvent.press(utils.getByText('Continuar'));
+    await utils.findByText('Confirmar inscripción');
+
+    expect(await utils.findByText(
+      'La prueba en lista de espera está incluida en el total: no se suma al importe a abonar hasta que la organización confirme el lugar.',
+    )).toBeTruthy();
+  });
+});
+
+describe('AltaInscripcionScreen — costo de cada opción al elegir', () => {
+  test('muestra lo que cuesta cada participación al lado de cada una', async () => {
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    // Morfología, y cada categoría de cada prueba, con su precio para el
+    // propietario del animal: antes se veía recién en el resumen.
+    expect(await utils.findByText('$ 15.000,00')).toBeTruthy();
+    expect(utils.getByText('$ 8.000,00')).toBeTruthy();
+    expect(utils.getByText('$ 12.000,00')).toBeTruthy();
+  });
+
+  test('los costos se piden con el propietario de la ficha del animal', async () => {
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+    await utils.findByText('$ 15.000,00');
+
+    expect(api.fetchAnimal).toHaveBeenCalledWith('exis:9059010');
+    expect(api.fetchCostosEvento).toHaveBeenCalledWith(9059001, '4000');
+  });
+
+  test('una opción sin costo no muestra nada, ni «$ 0,00»', async () => {
+    api.fetchCostosEvento.mockResolvedValue({
+      ...COSTOS,
+      morfologia: [{ categoria: { id: 12 }, precio: 0 }],
+      // Sin precio calculado: falta el porcentaje de la tarifa.
+      pruebas: [{ prueba: { id: 1 }, categorias: [{ id: 12, precio: null }] }],
+    });
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    expect(utils.queryByText('$ 0,00')).toBeNull();
+    expect(utils.queryByText('$ 15.000,00')).toBeNull();
+    expect(utils.queryByText('$ 8.000,00')).toBeNull();
+  });
+
+  test('sin número de propietario no se piden costos y el alta sigue', async () => {
+    api.fetchAnimal.mockResolvedValue({ id: 'exis:9059010', propietario: null });
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    expect(api.fetchCostosEvento).not.toHaveBeenCalled();
+    expect(utils.getByText('Rienda · Mayor')).toBeTruthy();
+  });
+
+  test('si el pedido de costos falla se elige igual: el precio no bloquea', async () => {
+    api.fetchCostosEvento.mockRejectedValue(new ApiError(500, 'base_no_disponible'));
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    fireEvent.press(utils.getByText('No participa')); // activa morfología
+    await ponerJinete(utils);
+    fireEvent.press(utils.getByText('Continuar'));
+    expect(await utils.findByText('Confirmar inscripción')).toBeTruthy();
   });
 });

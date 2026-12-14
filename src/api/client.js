@@ -38,7 +38,7 @@ export const OFFLINE_MSG = 'Sin conexión. Revisá tu internet e intentá de nue
 // la pantalla). `code` es el string estable que trae `/auth/*` e
 // `/inscripciones` para elegir qué mostrar sin parsear el mensaje.
 export class ApiError extends Error {
-  constructor({ path, status, detail, code, campo, motivo, errores }) {
+  constructor({ path, status, detail, code, campo, motivo, errores, campos, jinete, exento, id }) {
     super(`${path} → HTTP ${status}${detail ? `: ${detail}` : ''}`);
     this.name = 'ApiError';
     this.status = status;
@@ -56,6 +56,22 @@ export class ApiError extends Error {
     // cumplieron ({codigo, campo, prueba, categoria}), sin texto: el mensaje
     // que ve el socio lo pone la app (src/erroresInscripcion.js).
     this.errores = Array.isArray(errores) ? errores : null;
+    // El 400 del alta de jinete no trae un `campo` sino `campos`: TODOS los que
+    // fallaron, para marcarlos juntos en el formulario en vez de uno por vuelta.
+    this.campos = Array.isArray(campos) ? campos : null;
+    // El 409 `jinete_existente` trae el jinete que ya estaba ({id, nombre,
+    // apellido}), que es lo que deja seguir derecho a pagarle en vez de
+    // mandar al socio a buscarlo de nuevo.
+    this.jinete = jinete && typeof jinete === 'object' ? jinete : null;
+    // Dos errores de pagos traen un dato además del `code`, y sin él la app no
+    // puede seguir la instrucción del contrato:
+    //   · `409 jinete_exento` → `exento` ('socio' | 'bonificado'), que es lo
+    //     único que distingue por qué ese jinete no paga;
+    //   · `409 pago_no_pendiente` → `id`, el pago que se iba a reusar y que se
+    //     acreditó mientras se pedía la preferencia. Hay que consultarlo con
+    //     `GET /pagos/{id}`, así que si se pierde el id no hay a dónde ir.
+    this.exento = exento || '';
+    this.id = Number.isInteger(id) ? id : null;
   }
 }
 
@@ -103,6 +119,10 @@ async function raise(res, path) {
   let campo = '';
   let motivo = '';
   let errores = null;
+  let campos = null;
+  let jinete = null;
+  let exento = '';
+  let id = null;
   try {
     const body = await res.json();
     detail = body?.message || '';
@@ -110,11 +130,15 @@ async function raise(res, path) {
     campo = body?.campo || '';
     motivo = body?.motivo || '';
     errores = body?.errores || null;
+    campos = Array.isArray(body?.campos) ? body.campos : null;
+    jinete = body?.jinete || null;
+    exento = body?.exento || '';
+    id = Number.isInteger(body?.id) ? body.id : null;
   } catch {}
   if (res.status >= 500 && !code) detail = ERROR_SERVIDOR_MSG;
   // Nunca dejar que el observador rompa el camino del error.
   try { observador?.({ path, status: res.status, code }); } catch {}
-  throw new ApiError({ path, status: res.status, detail, code, campo, motivo, errores });
+  throw new ApiError({ path, status: res.status, detail, code, campo, motivo, errores, campos, jinete, exento, id });
 }
 
 // Un 2xx que no trae JSON no es una respuesta usable, y pasa: un error fatal de
@@ -268,4 +292,26 @@ export function apiPostAuth(path, body) {
 
 export function apiDeleteAuth(path) {
   return authed(path, (token) => apiDelete(path, bearer(token)));
+}
+
+// ── Multipart ──────────────────────────────────────────────────────
+//
+// `POST /jinetes/alta` es el único endpoint del contrato que recibe archivos
+// (las dos fotos del DNI), así que va por `multipart/form-data`.
+//
+// **El `Content-Type` no se pone a mano.** Lo arma el runtime con el `boundary`
+// que corresponde; escribirlo deja un boundary vacío y el servidor no encuentra
+// ninguna parte. Por eso acá sólo va el `Authorization`.
+export async function apiPostForm(path, form, headers) {
+  const res = await safeFetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { ...headers },
+    body: form,
+  });
+  if (!res.ok) await raise(res, path);
+  return leerJson(res, path);
+}
+
+export function apiPostFormAuth(path, form) {
+  return authed(path, (token) => apiPostForm(path, form, bearer(token)));
 }

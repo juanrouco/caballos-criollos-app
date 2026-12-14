@@ -8,10 +8,16 @@ import { useMenu } from '../MenuContext';
 import {
   fetchInscripciones, fetchInscripcion, fetchCertificado, bajaInscripcion,
   mapListado, mapInscripcion, mapCertificado, mapBaja, descargarCertificadoPdf,
+  fetchCertificadoParticipacion, mapCertificadoParticipacion, descargarParticipacionPdf,
 } from '../api';
-import { textoErrorBaja, textoUsuario } from '../erroresInscripcion';
+import { textoErrorBaja, textoUsuario, textoSinParticipacion } from '../erroresInscripcion';
 import { descargarArchivo, compartirArchivo } from '../descargas';
 import AltaInscripcionScreen from './AltaInscripcionScreen';
+import HtmlSimple from '../HtmlSimple';
+import BloquePago, { colorEstadoPago } from '../BloquePago';
+import {
+  formatPesos, nombreEstadoPago, saldoDelEvento, textoEspera,
+} from '../pagoInscripcion';
 
 // Sección "Mis inscripciones": las del socio logueado, su detalle y el
 // certificado. Overlay del menú lateral, así que recibe t / topInset / onBack
@@ -30,7 +36,8 @@ import AltaInscripcionScreen from './AltaInscripcionScreen';
 export default function InscripcionesScreen({ t, topInset, onBack }) {
   const { status } = useAuth();
   const { openSection } = useMenu();
-  const [vista, setVista] = React.useState({ nombre: 'lista' }); // lista | detalle | certificado
+  // lista | detalle | certificado | participacion
+  const [vista, setVista] = React.useState({ nombre: 'lista' });
   // Las pantallas de eliminar (confirmar, resultado) son sub-estados DENTRO
   // del detalle, pero el header es de acá. Sin esto el título seguía diciendo
   // «Inscripción» mientras se preguntaba si eliminar, y la flecha de arriba
@@ -54,12 +61,15 @@ export default function InscripcionesScreen({ t, topInset, onBack }) {
 
   const titulo = sub?.titulo
     ?? (vista.nombre === 'certificado' ? 'Certificado'
+      : vista.nombre === 'participacion' ? 'Participación'
       : vista.nombre === 'detalle' ? 'Inscripción'
       : 'Mis inscripciones');
 
   const volver = () => {
     if (sub?.volver) return sub.volver();
-    if (vista.nombre === 'certificado') return setVista({ nombre: 'detalle', id: vista.id });
+    if (vista.nombre === 'certificado' || vista.nombre === 'participacion') {
+      return setVista({ nombre: 'detalle', id: vista.id, participacion: vista.participacion });
+    }
     if (vista.nombre === 'detalle') return setVista({ nombre: 'lista' });
     return onBack();
   };
@@ -95,11 +105,17 @@ export default function InscripcionesScreen({ t, topInset, onBack }) {
         <SinSesion t={t} onIngresar={() => openSection('cuenta')} />
       ) : vista.nombre === 'certificado' ? (
         <CertificadoView t={t} id={vista.id} />
+      ) : vista.nombre === 'participacion' ? (
+        <ParticipacionView t={t} id={vista.id} />
       ) : vista.nombre === 'detalle' ? (
         <DetalleView
           t={t} id={vista.id}
+          // El flag viene del listado y NO del detalle, que no lo trae: por eso
+          // se arrastra por la vista en vez de leerse del dato de la pantalla.
+          participacion={vista.participacion}
           onSubvista={setSub}
           onCertificado={() => setVista({ nombre: 'certificado', id: vista.id })}
+          onParticipacion={() => setVista({ nombre: 'participacion', id: vista.id, participacion: true })}
           // La inscripción que se dio de baja ya no va en el listado: se
           // recarga, igual que después de un alta.
           onBajaHecha={() => setVista({ nombre: 'lista', recarga: Date.now() })}
@@ -108,7 +124,7 @@ export default function InscripcionesScreen({ t, topInset, onBack }) {
         <ListaView
           t={t}
           recarga={vista.recarga}
-          onAbrir={(id) => setVista({ nombre: 'detalle', id })}
+          onAbrir={(id, participacion) => setVista({ nombre: 'detalle', id, participacion })}
         />
       )}
     </View>
@@ -194,8 +210,9 @@ function ListaView({ t, recarga, onAbrir }) {
                 Cierra el {formatDate(g.evento.inscripcionHasta)}
               </Text>
             )}
+            <PagoDelEvento t={t} grupo={g} />
             <View style={{ gap: 10, marginTop: 10 }}>
-              {g.inscripciones.map((i) => <FilaInscripcion key={i.id} t={t} i={i} onPress={() => onAbrir(i.id)} />)}
+              {g.inscripciones.map((i) => <FilaInscripcion key={i.id} t={t} i={i} onPress={() => onAbrir(i.id, i.participacion)} />)}
             </View>
           </View>
         ))
@@ -206,7 +223,7 @@ function ListaView({ t, recarga, onAbrir }) {
           <SectionLabel t={t} style={{ marginTop: 6 }}>Inscripciones anteriores</SectionLabel>
           <View style={{ marginHorizontal: 20, gap: 10 }}>
             {dato.cerradas.map((i) => (
-              <FilaInscripcion key={i.id} t={t} i={i} conEvento onPress={() => onAbrir(i.id)} />
+              <FilaInscripcion key={i.id} t={t} i={i} conEvento onPress={() => onAbrir(i.id, i.participacion)} />
             ))}
           </View>
         </>
@@ -243,6 +260,15 @@ function FilaInscripcion({ t, i, conEvento, onPress }) {
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
           {i.estadoNombre && <Chip t={t} label={i.estadoNombre} />}
+          {/* El costo y el estado del pago, al lado del estado de la
+              inscripción. Sin `pago` no hay nada que abonar y no se pinta un
+              «$ 0», que haría buscar un pago inexistente. */}
+          {i.pago && Number.isFinite(i.pago.importe) && (
+            <Chip t={t} label={formatPesos(i.pago.importe)} mono />
+          )}
+          {i.pago && !!nombreEstadoPago(i.pago) && (
+            <Chip t={t} label={nombreEstadoPago(i.pago)} color={colorEstadoPago(t, i.pago)} />
+          )}
           {i.morfologia && <Chip t={t} label="Morfología" />}
           {i.pruebas.map((p, n) => <Chip key={n} t={t} label={p.nombre || 'Prueba'} />)}
         </View>
@@ -251,17 +277,84 @@ function FilaInscripcion({ t, i, conEvento, onPress }) {
   );
 }
 
-function Chip({ t, label }) {
+// `color` lo usa el estado de pago, que no es del color del acento: lo vencido
+// va en rojo y lo cobrado en verde. `mono` es para los importes.
+function Chip({ t, label, color, mono }) {
+  const c = color || t.accent;
   return (
-    <View style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 7, backgroundColor: withAlpha(t.accent, 0.13) }}>
-      <Text style={{ fontFamily: F.bodyMed, fontSize: 10.5, color: t.accent }}>{label}</Text>
+    <View style={{ paddingHorizontal: 9, paddingVertical: 4, borderRadius: 7, backgroundColor: withAlpha(c, 0.13) }}>
+      <Text style={{ fontFamily: mono ? F.mono : F.bodyMed, fontSize: 10.5, color: c }}>{label}</Text>
     </View>
   );
 }
 
+// Lo que el socio debe por el evento entero y cómo pagarlo. Son datos del
+// grupo, no de una inscripción: el backend manda el total una vez por evento,
+// y los textos de pago también (sólo si alguna de las inscripciones los
+// necesita).
+//
+// Los textos van plegados: son dos párrafos largos y acá hay un evento por
+// bloque. El botón queda siempre montado —es lo que alcanza VoiceOver— y dice
+// si está abierto.
+function PagoDelEvento({ t, grupo }) {
+  const [abierto, setAbierto] = React.useState(false);
+  const importes = grupo.inscripciones.map((i) => i.pago?.importe);
+  const saldo = saldoDelEvento(grupo.aAbonar, importes);
+  const espera = textoEspera(grupo.aAbonar);
+  const textos = grupo.datosPago;
+  if (!Number.isFinite(saldo) && !espera && !textos) return null;
+
+  return (
+    <View style={{ marginTop: 10 }}>
+      {Number.isFinite(saldo) && (
+        <Text style={{ fontFamily: F.bodyMed, fontSize: 12.5, color: t.text }}>
+          Total a abonar por el evento: <Text style={{ fontFamily: F.mono }}>{formatPesos(saldo)}</Text>
+        </Text>
+      )}
+      {!!espera && (
+        <Text style={{ fontFamily: F.body, fontSize: 11.5, color: t.textMute, lineHeight: 17, marginTop: 4 }}>{espera}</Text>
+      )}
+      {!!textos && (
+        <>
+          <TouchableOpacity
+            onPress={() => setAbierto((v) => !v)}
+            accessibilityRole="button"
+            accessibilityLabel={abierto ? 'Ocultar cómo pagar' : 'Ver cómo pagar'}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8, alignSelf: 'flex-start' }}
+          >
+            <Icon name={abierto ? 'chevronUp' : 'chevronDown'} size={14} color={t.accent} />
+            <Text style={{ fontFamily: F.bodyMed, fontSize: 12.5, color: t.accent }}>Cómo pagar</Text>
+          </TouchableOpacity>
+          {abierto && (
+            <Card t={t} style={{ padding: 14, marginTop: 8 }}>
+              {!!(textos.mensajeHtml || textos.mensaje) && (
+                <TextoDePago t={t} html={textos.mensajeHtml} plano={textos.mensaje} />
+              )}
+              {!!(textos.datosBancariosHtml || textos.datosBancarios) && (
+                <>
+                  <Text style={{ fontFamily: F.bodyMed, fontSize: 11, color: t.textMute, letterSpacing: 0.4, marginTop: 12, marginBottom: 7 }}>
+                    DATOS PARA LA TRANSFERENCIA
+                  </Text>
+                  <TextoDePago t={t} html={textos.datosBancariosHtml} plano={textos.datosBancarios} />
+                </>
+              )}
+            </Card>
+          )}
+        </>
+      )}
+    </View>
+  );
+}
+
+function TextoDePago({ t, html, plano }) {
+  if (html) return <HtmlSimple html={html} t={t} />;
+  if (!plano) return null;
+  return <Text style={{ fontFamily: F.body, fontSize: 13, color: t.text, lineHeight: 20 }}>{plano}</Text>;
+}
+
 // ── Detalle ────────────────────────────────────────────────────────
 
-function DetalleView({ t, id, onCertificado, onBajaHecha, onSubvista }) {
+function DetalleView({ t, id, participacion, onCertificado, onParticipacion, onBajaHecha, onSubvista }) {
   const { dato, error, reintentar } = useCarga(
     () => fetchInscripcion(id).then((r) => mapInscripcion(r?.inscripcion)), [id],
   );
@@ -321,6 +414,11 @@ function DetalleView({ t, id, onCertificado, onBajaHecha, onSubvista }) {
           {dato.evento.nombre}{dato.evento.fecha ? ` · ${formatDate(dato.evento.fecha)}` : ''}
         </Text>
       )}
+
+      {/* El pago primero: es lo que el socio vino a ver si le falta hacer. En
+          el detalle el backend manda los textos completos (el listado los
+          manda una vez por evento), así que acá van los datos bancarios. */}
+      <BloquePago t={t} pago={dato.pago} textos={dato.pago?.textos} style={{ marginTop: 18 }} />
 
       <Card t={t} style={{ marginTop: 18 }}>
         <Dato t={t} label="Estado" value={dato.estadoNombre} />
@@ -392,6 +490,20 @@ function DetalleView({ t, id, onCertificado, onBajaHecha, onSubvista }) {
       >
         <Text style={{ fontFamily: F.bodyBold, fontSize: 14.5, color: t.bg }}>Ver certificado</Text>
       </TouchableOpacity>
+
+      {/* Sólo cuando el listado dijo que hay méritos cargados (`participacion`).
+          Es el mismo criterio con el que la web y adminexpo muestran el ícono,
+          así que el botón aparece exactamente donde allá aparece. Va con el
+          borde del acento y no relleno: el que el socio vino a buscar es el de
+          inscripción; éste recién existe después del evento. */}
+      {participacion && (
+        <TouchableOpacity
+          onPress={onParticipacion}
+          style={{ marginTop: 10, padding: 15, borderRadius: 12, alignItems: 'center', borderWidth: 1, borderColor: withAlpha(t.accent, 0.5) }}
+        >
+          <Text style={{ fontFamily: F.bodyBold, fontSize: 14.5, color: t.accent }}>Ver certificado de participación</Text>
+        </TouchableOpacity>
+      )}
 
       {/* `puede_baja` es el mismo predicado que evalúa el DELETE, así que el
           botón aparece exactamente cuando la web ofrece Eliminar — y se llama
@@ -646,6 +758,157 @@ function CertificadoView({ t, id }) {
             {dato.avisoNoInspeccionado}
           </Text>
         </Card>
+      )}
+
+      {(dato.pedigri?.padre || dato.pedigri?.madre) && (
+        <>
+          <SectionLabel t={t} style={{ marginTop: 24, paddingHorizontal: 0 }}>Pedigree</SectionLabel>
+          <Card t={t}>
+            <Dato t={t} label="Padre" value={dato.pedigri.padre?.nombre} />
+            <Dato t={t} label="Madre" value={dato.pedigri.madre?.nombre} last />
+          </Card>
+        </>
+      )}
+
+      <TouchableOpacity
+        onPress={compartir}
+        disabled={bajando}
+        style={{ marginTop: 24, padding: 15, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: bajando ? t.surface2 : t.accent }}
+      >
+        {bajando
+          ? <ActivityIndicator color={t.textMute} />
+          : <Text style={{ fontFamily: F.bodyBold, fontSize: 14.5, color: t.bg }}>Compartir PDF</Text>}
+      </TouchableOpacity>
+      {avisoPdf && (
+        <Text style={{ fontFamily: F.bodyMed, fontSize: 12.5, color: t.live, marginTop: 12, lineHeight: 18 }}>{avisoPdf}</Text>
+      )}
+    </ScrollView>
+  );
+}
+
+// ── Certificado de participación ───────────────────────────────────
+//
+// Lo que el animal GANÓ, no lo que se anotó: el certificado sale sólo cuando la
+// inscripción tiene resultados cargados. El 409 `sin_certificado` llega como
+// DATO y no como error —es el veredicto del backend, no una falla—, así que se
+// cuenta con su motivo y sin botón de reintentar: no hay nada que reintentar.
+
+// El valor de un mérito. Los puntajes traen decimales (la morfología suma de a
+// 0.25), así que se redondea a dos para no arrastrar ruido de punto flotante.
+// El tiempo del aparte campero viene en SEGUNDOS y se escribe m:ss, como el PDF.
+export function formatValorMerito(v, unidad) {
+  if (v === null || v === undefined) return '—';
+  const n = Math.round(v * 100) / 100;
+  if (unidad === 'min:seg') {
+    const seg = Math.max(0, Math.round(n));
+    return `${Math.floor(seg / 60)}:${String(seg % 60).padStart(2, '0')}`;
+  }
+  return String(n);
+}
+
+// El renglón de un mérito, con las etiquetas del PDF: «Puntaje: 23 PES»,
+// «Total: 60 + 61 puntos», «Yunta: X y Y».
+export function textoMerito(m) {
+  const hayValor = (m.valores || []).some((v) => v !== null && v !== undefined);
+  const etiqueta = m.unidad === 'min:seg' ? 'Tiempo'
+    : (m.bloque === 'morfologia' || m.bloque === 'tipoAptitud') ? 'Puntaje'
+    : 'Total';
+  // `min:seg` no se escribe: ya se ve en el valor (1:20), y el «Tiempo:» de
+  // adelante dice de qué se trata. Las otras unidades sí van («23 PES»).
+  const unidad = m.unidad === 'min:seg' ? null : m.unidad;
+  const valor = hayValor
+    ? [
+        `${etiqueta}: ${m.valores.map((v) => formatValorMerito(v, m.unidad)).join(' + ')}`,
+        unidad,
+      ].filter(Boolean).join(' ')
+    : null;
+  const partes = [
+    m.premio,
+    m.puesto != null ? `Puesto ${m.puesto}` : null,
+    valor,
+    m.pareja ? `Yunta: ${[m.pareja.propio, m.pareja.otro].filter(Boolean).join(' y ')}` : null,
+    m.equipo ? `Equipo: ${m.equipo}` : null,
+    m.clasificacion,
+  ].filter(Boolean);
+  // Presente sin premio: la inscripción corrió y quedó en la planilla, que es
+  // mérito suficiente para el certificado. Sin esto el renglón quedaba vacío.
+  return partes.length ? partes.join(' · ') : 'Presente';
+}
+
+function ParticipacionView({ t, id }) {
+  const { dato, error, reintentar } = useCarga(
+    () => fetchCertificadoParticipacion(id)
+      .then((r) => mapCertificadoParticipacion(r?.certificado_participacion))
+      .catch((e) => {
+        if (e?.status === 409) return { sinCertificado: textoSinParticipacion(e?.motivo) };
+        throw e;
+      }),
+    [id],
+  );
+  const [bajando, setBajando] = React.useState(false);
+  const [avisoPdf, setAvisoPdf] = React.useState(null);
+
+  const compartir = async () => {
+    setBajando(true); setAvisoPdf(null);
+    try {
+      const uri = await descargarParticipacionPdf(id, (url, headers) =>
+        descargarArchivo(url, headers, `participacion-${id}.pdf`));
+      const ok = await compartirArchivo(uri, { mimeType: 'application/pdf', titulo: 'Certificado de participación' });
+      if (!ok) setAvisoPdf('Este teléfono no tiene con qué compartir el archivo.');
+    } catch (e) {
+      setAvisoPdf(textoUsuario(e?.code) || e?.detail || e?.message || 'No se pudo bajar el certificado');
+    } finally {
+      setBajando(false);
+    }
+  };
+
+  if (!dato) return <Estado t={t} error={error} onReintentar={reintentar} />;
+
+  if (dato.sinCertificado) {
+    return (
+      <Card t={t} style={{ padding: 16, marginHorizontal: 20 }}>
+        <Text style={{ fontFamily: F.body, fontSize: 13, color: t.textMute, lineHeight: 19 }}>
+          {dato.sinCertificado}
+        </Text>
+      </Card>
+    );
+  }
+
+  const fechas = [dato.evento?.desde, dato.evento?.hasta].filter(Boolean).map(formatDate);
+
+  return (
+    <ScrollView contentContainerStyle={{ paddingBottom: 40, paddingHorizontal: 20 }} showsVerticalScrollIndicator={false}>
+      <Text style={{ fontFamily: F.display, fontSize: 20, color: t.text }}>{dato.animal?.nombre || 'Sin nombre'}</Text>
+      <Text style={{ fontFamily: F.body, fontSize: 13, color: t.textMute, marginTop: 4 }}>
+        {dato.evento?.nombre || ''}
+      </Text>
+
+      <Card t={t} style={{ marginTop: 18 }}>
+        <Dato t={t} label="Número" value={dato.numero != null ? String(dato.numero) : null} />
+        <Dato t={t} label="Fechas" value={fechas.length ? fechas.join(' al ') : null} />
+        <Dato t={t} label="Nacimiento" value={dato.animal?.nacimiento} />
+        <Dato t={t} label="Sexo y presentación" value={[dato.animal?.sexo, dato.animal?.presentacion].filter(Boolean).join(' · ')} />
+        <Dato t={t} label="Pelo" value={dato.animal?.pelo} />
+        <Dato t={t} label="Criador" value={dato.criador} />
+        <Dato t={t} label="Propietario" value={dato.propietario} />
+        <Dato t={t} label="Expositor" value={dato.expositor} last />
+      </Card>
+
+      {dato.meritos.length > 0 && (
+        <>
+          <SectionLabel t={t} style={{ marginTop: 24, paddingHorizontal: 0 }}>Méritos</SectionLabel>
+          <Card t={t}>
+            {dato.meritos.map((m, i) => (
+              <Dato
+                key={`${m.bloque}-${m.titulo}-${i}`}
+                t={t}
+                label={[m.bloqueNombre, m.titulo].filter(Boolean).join(' · ')}
+                value={textoMerito(m)}
+                last={i === dato.meritos.length - 1}
+              />
+            ))}
+          </Card>
+        </>
       )}
 
       {(dato.pedigri?.padre || dato.pedigri?.madre) && (

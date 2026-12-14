@@ -3,6 +3,8 @@ import {
   mapYuntaCandidato, mapEquipo, companieroAPayload, integranteAPayload, mapEquipoCreado,
   buscarAnimalesAlta, fetchOpcionesAlta, crearInscripcion, crearEquipo,
   buscarJinetes, buscarDomadores,
+  cotizarInscripcion, cuerpoCotizacion, mapCotizacion, propietarioDelAnimal,
+  fetchCostosEvento, mapCostos, precioDe,
 } from '../../src/api/alta';
 import { API_BASE } from '../../src/api/client';
 import { setSession, clearSession } from '../../src/api/session';
@@ -177,6 +179,43 @@ describe('mappers del alta', () => {
 
   test('un precio null no se convierte en cero', () => {
     expect(mapAltaCreada({ inscripcion: { id: 1, precio: null, pruebas: [] } }).precio).toBeNull();
+  });
+
+  test('el 201 trae el pago con sus textos y el total del evento', () => {
+    // Pieza B-1 del plan del backend: el importe de ESTA inscripción, su
+    // estado, su vencimiento y los textos para transferir.
+    const a = mapAltaCreada({
+      inscripcion: {
+        id: 185901, estado: 1, estado_nombre: 'Definitiva', precio: 125500.5, pruebas: [],
+        pago: {
+          importe: 125500.5, en_espera: 0, estado: 'pendiente', estado_nombre: 'Pendiente - vence el 13/12/2026',
+          vence: '2026-12-13', pagado: null,
+          textos: {
+            origen: 'global', formato: 'html',
+            mensaje: 'Transferí a la cuenta de la ACCC.', datos_bancarios: 'Banco Nación\n- CBU 123',
+            mensaje_html: '<p>Transferí a la cuenta de la ACCC.</p>',
+            datos_bancarios_html: '<p><strong>Banco Nación</strong></p><ul><li>CBU 123</li></ul>',
+          },
+        },
+        a_abonar: { total: 125500.5, pagado: 0, saldo: 125500.5, en_espera: 0, pruebas_en_espera: 0, inscripciones: 1, mostrar: { saldo: true, textos: true, espera: false } },
+      },
+    });
+    expect(a.pago).toMatchObject({
+      importe: 125500.5, estado: 'pendiente', estadoNombre: 'Pendiente - vence el 13/12/2026', vence: '2026-12-13', pagado: null,
+    });
+    expect(a.pago.textos.datosBancariosHtml).toContain('<strong>Banco Nación</strong>');
+    expect(a.aAbonar).toMatchObject({ saldo: 125500.5, mostrar: { saldo: true, textos: true, espera: false } });
+  });
+
+  test('sin nada que abonar el pago es null, y eso no es un pago de cero', () => {
+    // R-2 del plan: sin costo, reemplazo, anulada o rechazada no mandan `pago`.
+    const a = mapAltaCreada({ inscripcion: { id: 1, precio: 0, pruebas: [], pago: null, a_abonar: null } });
+    expect(a.pago).toBeNull();
+    expect(a.aAbonar).toBeNull();
+  });
+
+  test('un 201 de la API vieja, sin pago, no rompe', () => {
+    expect(mapAltaCreada({ inscripcion: { id: 1, precio: 300, pruebas: [] } }).pago).toBeNull();
   });
 });
 
@@ -491,6 +530,226 @@ describe('crear equipo (POST /equipos)', () => {
         status: 422, code: 'equipo_invalido',
         errores: [{ codigo: 'NombreRepetido' }, { codigo: 'AnimalAjeno' }],
       });
+    });
+  });
+});
+
+// La cotización: el precio de la elección ANTES de inscribir. El propietario
+// es el del ANIMAL (su PROP), que ninguna lectura del alta trae: sale de la
+// ficha. Y se compara como TEXTO del lado del servidor, así que lo que se
+// manda no se normaliza acá.
+describe('cotización del alta', () => {
+  const SEL = {
+    evento: { id: 9059001 },
+    animal: { id: 'exis:9059010' },
+    morfologia: { jinete: { id: 7 }, categoria: 12 },
+    tipoAptitud: null,
+    pruebas: [
+      { prueba: 1, categoria: 12, nombre: 'Rienda', jinete: { id: 7 } },
+      { prueba: 2, categoria: 7, nombre: 'Paleteada', companiero: { id: 'pdre:1' } },
+    ],
+  };
+
+  describe('propietarioDelAnimal', () => {
+    test('toma el número de la ficha, sea string (machos) o número (hembras)', () => {
+      expect(propietarioDelAnimal({ propietario: { numero: '1421' } })).toBe('1421');
+      expect(propietarioDelAnimal({ propietario: { numero: 3018 } })).toBe('3018');
+    });
+
+    test('un animal sin número de criador no se cotiza', () => {
+      expect(propietarioDelAnimal({ propietario: null })).toBeNull();
+      expect(propietarioDelAnimal({ propietario: { numero: '' } })).toBeNull();
+      expect(propietarioDelAnimal({})).toBeNull();
+      expect(propietarioDelAnimal(null)).toBeNull();
+    });
+  });
+
+  describe('cuerpoCotizacion', () => {
+    test('las participaciones van por id de categoría y las pruebas por su par', () => {
+      expect(cuerpoCotizacion(SEL, '4000')).toEqual({
+        evento: 9059001,
+        propietario: '4000',
+        morfologia: { categoria: 12 },
+        tipo_aptitud: null,
+        pruebas: [{ prueba: 1, categoria: 12 }, { prueba: 2, categoria: 7 }],
+      });
+    });
+
+    test('no manda el jinete ni el compañero: la cotización no los mira', () => {
+      const cuerpo = cuerpoCotizacion(SEL, '4000');
+      expect(cuerpo.morfologia).toEqual({ categoria: 12 });
+      expect(cuerpo.pruebas[1]).toEqual({ prueba: 2, categoria: 7 });
+    });
+
+    test('el propietario viaja tal cual: «04000» no es «4000»', () => {
+      // El servidor lo compara como texto (B-1), así que recortar los ceros
+      // daría un 404 propietario_no_disponible en una cuenta que sí lo tiene.
+      expect(cuerpoCotizacion(SEL, '04000').propietario).toBe('04000');
+      expect(cuerpoCotizacion(SEL, 4000).propietario).toBe('4000');
+    });
+
+    test('sin propietario, sin evento o sin nada elegido no hay nada que pedir', () => {
+      expect(cuerpoCotizacion(SEL, null)).toBeNull();
+      expect(cuerpoCotizacion({ ...SEL, evento: null }, '4000')).toBeNull();
+      expect(cuerpoCotizacion({ ...SEL, morfologia: null, pruebas: [] }, '4000')).toBeNull();
+    });
+
+    test('una participación sin categoría no se manda (el servidor pide el id)', () => {
+      const cuerpo = cuerpoCotizacion({ ...SEL, morfologia: { jinete: null, categoria: null } }, '4000');
+      expect(cuerpo.morfologia).toBeNull();
+    });
+  });
+
+  describe('mapCotizacion', () => {
+    const RESPUESTA = {
+      evento: 9059001, propietario: '4000',
+      tarifa: { clave: 'ACTIVO', porcentaje: 0, texto: 'Socio Activo (por el propietario Nº 4000)' },
+      morfologia: { categoria: 41, precio: 15000 },
+      tipo_aptitud: null,
+      pruebas: [{ prueba: 3, categoria: 12, precio: 8250.5 }],
+      total: 23250.5,
+    };
+
+    test('deja los precios como números y conserva el par de cada prueba', () => {
+      const c = mapCotizacion(RESPUESTA);
+      expect(c.total).toBe(23250.5);
+      expect(c.morfologia).toEqual({ categoria: 41, precio: 15000 });
+      expect(c.tipoAptitud).toBeNull();
+      expect(c.pruebas).toEqual([{ prueba: 3, categoria: 12, precio: 8250.5 }]);
+      expect(c.tarifa.texto).toBe('Socio Activo (por el propietario Nº 4000)');
+    });
+
+    test('un precio en null queda en null: es «no se pudo calcular», no cero', () => {
+      // Costo-faltante P-1: sin el porcentaje de la clave de la tarifa, cada
+      // precio y el total vienen null con 200, que es lo que el alta guardaría.
+      const c = mapCotizacion({
+        ...RESPUESTA,
+        tarifa: { clave: 'ACTIVO', porcentaje: null, texto: 'Socio Activo' },
+        morfologia: { categoria: 41, precio: null },
+        pruebas: [{ prueba: 3, categoria: 12, precio: null }],
+        total: null,
+      });
+      expect(c.total).toBeNull();
+      expect(c.morfologia.precio).toBeNull();
+      expect(c.pruebas[0].precio).toBeNull();
+    });
+
+    test('un total 0 es un total, no la ausencia de costo', () => {
+      expect(mapCotizacion({ ...RESPUESTA, total: 0 }).total).toBe(0);
+    });
+
+    test('sin respuesta no hay cotización', () => {
+      expect(mapCotizacion(null)).toBeNull();
+      expect(mapCotizacion(undefined)).toBeNull();
+    });
+  });
+
+  describe('el request', () => {
+    beforeEach(() => { clearSession(); global.fetch = jest.fn(); setSession(viva()); });
+    afterEach(() => { clearSession(); delete global.fetch; });
+
+    test('va por POST a /inscripciones/cotizacion con el token', async () => {
+      fetch.mockResolvedValueOnce(okJson({ total: 0 }));
+      const cuerpo = cuerpoCotizacion(SEL, '4000');
+      await cotizarInscripcion(cuerpo);
+      const [url, opts] = fetch.mock.calls[0];
+      expect(url).toBe(`${API_BASE}/inscripciones/cotizacion`);
+      expect(opts.method).toBe('POST');
+      expect(opts.headers.Authorization).toBe('Bearer acc1');
+      expect(JSON.parse(opts.body)).toEqual(cuerpo);
+    });
+
+    test('nada del propietario viaja en la URL', () => {
+      // Es un dato de una persona: el mismo criterio que las búsquedas de
+      // jinetes y domadores, que pasaron de GET a POST por esto.
+      fetch.mockResolvedValueOnce(okJson({ total: 0 }));
+      return cotizarInscripcion(cuerpoCotizacion(SEL, '4000')).then(() => {
+        expect(fetch.mock.calls[0][0]).not.toContain('4000');
+      });
+    });
+  });
+});
+
+describe('costos del evento', () => {
+  const COSTOS = {
+    evento: 9110001, propietario: '9110001',
+    tarifa: { clave: 'ACTIVO', porcentaje: 0, texto: 'Socio Activo (por el propietario Nº 9110001)' },
+    morfologia: [{ categoria: { id: 13, nombre: 'Categ. 13' }, precio: 20000 }],
+    tipo_aptitud: [{ categoria: { id: 129, nombre: 'Categ. 22' }, precio: 15000 }],
+    pruebas: [
+      { prueba: { id: 1, nombre: 'F.Z.B.' }, modalidad: 'individual',
+        categorias: [{ id: 6, nombre: 'A', propia: true, precio: 8000 }] },
+      // La misma categoría 6 en otra prueba, con otro precio: por eso la clave
+      // del índice es el par prueba+categoría y no la categoría sola.
+      { prueba: { id: 3, nombre: 'Corral de aparte' }, modalidad: 'individual',
+        categorias: [{ id: 6, nombre: 'A', propia: false, precio: 5000 }] },
+    ],
+  };
+
+  describe('mapCostos', () => {
+    test('indexa cada precio por el id con el que lo busca la pantalla', () => {
+      const c = mapCostos(COSTOS);
+      expect(precioDe(c, { tipo: 'morfologia', categoria: 13 })).toBe(20000);
+      expect(precioDe(c, { tipo: 'tipoAptitud', categoria: 129 })).toBe(15000);
+      expect(precioDe(c, { tipo: 'prueba', prueba: 1, categoria: 6 })).toBe(8000);
+      expect(precioDe(c, { tipo: 'prueba', prueba: 3, categoria: 6 })).toBe(5000);
+      expect(c.tarifa).toEqual({
+        clave: 'ACTIVO', porcentaje: 0, texto: 'Socio Activo (por el propietario Nº 9110001)',
+      });
+    });
+
+    test('un precio nulo no entra: no se sabe, y no se muestra nada', () => {
+      const c = mapCostos({
+        ...COSTOS,
+        morfologia: [{ categoria: { id: 13 }, precio: null }],
+        pruebas: [{ prueba: { id: 1 }, categorias: [{ id: 6, precio: null }] }],
+      });
+      expect(precioDe(c, { tipo: 'morfologia', categoria: 13 })).toBeNull();
+      expect(precioDe(c, { tipo: 'prueba', prueba: 1, categoria: 6 })).toBeNull();
+    });
+
+    test('un precio 0 sí es un dato: es «sin costo», no «no se sabe»', () => {
+      const c = mapCostos({ ...COSTOS, morfologia: [{ categoria: { id: 13 }, precio: 0 }] });
+      expect(precioDe(c, { tipo: 'morfologia', categoria: 13 })).toBe(0);
+    });
+
+    test('aguanta las listas ausentes y la respuesta vacía', () => {
+      expect(mapCostos(null)).toBeNull();
+      const c = mapCostos({ evento: 1 });
+      expect(c.tarifa).toBeNull();
+      expect(precioDe(c, { tipo: 'morfologia', categoria: 13 })).toBeNull();
+    });
+  });
+
+  describe('precioDe', () => {
+    test('sin costos (no se pidieron o falló el pedido) no rompe', () => {
+      expect(precioDe(null, { tipo: 'morfologia', categoria: 13 })).toBeNull();
+      expect(precioDe(undefined, { tipo: 'prueba', prueba: 1, categoria: 6 })).toBeNull();
+    });
+
+    test('una opción sin categoría no tiene precio que buscar', () => {
+      const c = mapCostos(COSTOS);
+      expect(precioDe(c, { tipo: 'morfologia', categoria: null })).toBeNull();
+      expect(precioDe(c, { tipo: 'tipoAptitud', categoria: undefined })).toBeNull();
+    });
+
+    test('una categoría que el evento no ofrece no inventa un precio', () => {
+      expect(precioDe(mapCostos(COSTOS), { tipo: 'prueba', prueba: 9, categoria: 6 })).toBeNull();
+    });
+  });
+
+  describe('el request', () => {
+    beforeEach(() => { clearSession(); global.fetch = jest.fn(); setSession(viva()); });
+    afterEach(() => { clearSession(); delete global.fetch; });
+
+    test('va por GET a /costos con el propietario y el token', async () => {
+      fetch.mockResolvedValueOnce(okJson(COSTOS));
+      await fetchCostosEvento(9110001, '9110001');
+      const [url, opts] = fetch.mock.calls[0];
+      // A diferencia de la cotización, acá el número va en la URL: es la forma
+      // del contrato (D-2), y es un propietario de la propia cuenta.
+      expect(url).toBe(`${API_BASE}/inscripciones/eventos/9110001/costos?propietario=9110001`);
+      expect(opts.headers.Authorization).toBe('Bearer acc1');
     });
   });
 });
