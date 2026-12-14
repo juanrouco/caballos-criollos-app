@@ -1048,10 +1048,24 @@ function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onParchear, onSegu
   // Cambiar el sexo ya limpia `sel.pruebas` (ver PasoAnimal), así que acá no
   // queda ninguna elegida de antes.
   const castrado = sel.sexo === 0;
-  const pruebas = castrado ? opciones.pruebas.filter((p) => p.id !== FRENO_DE_ORO) : opciones.pruebas;
+  const porSexo = castrado ? opciones.pruebas.filter((p) => p.id !== FRENO_DE_ORO) : opciones.pruebas;
 
-  // Sólo hay ausencia que explicar si el evento traía el Freno.
-  const frenoEscondido = castrado && opciones.pruebas.some((p) => p.id === FRENO_DE_ORO);
+  // ADN y Aprobación Funcional (#417): desde la 2.ª inscripción del año a
+  // pruebas funcionales el animal las necesita, y sin ellas no se ofrece
+  // NINGUNA prueba, rodeo incluido. Morfología y Tipo y Aptitud no se tocan —
+  // la regla es sólo de funcionales—, así que el alta sigue siendo posible.
+  //
+  // El dato viene con el animal (A2) y acá sólo se lee: `rige: false` es un
+  // evento anterior a 2027 y `null` es sin dato, y en los dos casos no cambia
+  // nada. El corte es una ayuda y no una garantía: el POST vuelve a validar y
+  // devuelve los mismos textos en su 422.
+  const adnAf = sel.animal?.adnAf;
+  const sinFuncionales = !!adnAf?.rige && adnAf.inscribibleFuncional === false;
+  const pruebas = sinFuncionales ? [] : porSexo;
+
+  // Sólo hay ausencia que explicar si el evento traía el Freno —y si no se
+  // escondieron todas, que ahí el motivo es otro y lo dicen los textos de ADN.
+  const frenoEscondido = !sinFuncionales && castrado && opciones.pruebas.some((p) => p.id === FRENO_DE_ORO);
 
   // Cómo nombrar una prueba en los avisos: con la categoría cuando hay varias
   // elegidas de la misma prueba, porque si no no se sabe a cuál le falta algo.
@@ -1125,6 +1139,25 @@ function PasoParticipacion({ t, sel, set, onJinete, onUnidad, onParchear, onSegu
       {frenoEscondido && (
         <Text style={{ fontFamily: F.body, fontSize: 12.5, color: t.textDim, marginHorizontal: 20, lineHeight: 18 }}>
           El Freno de Oro no admite animales castrados, así que no figura en la lista.
+        </Text>
+      )}
+      {/* Los textos son del servidor: los mismos que muestra la web, y el de
+          `AdnNoAdmitido` nombra el resultado real del análisis. Van en rojo
+          porque explican una ausencia que bloquea; el aviso de más abajo, no. */}
+      {sinFuncionales && adnAf.errores.map((e, i) => (
+        <Text
+          key={e.codigo || i}
+          style={{ fontFamily: F.body, fontSize: 12.5, color: t.live, marginHorizontal: 20, lineHeight: 18, marginBottom: 6 }}
+        >
+          {e.mensaje}
+        </Text>
+      ))}
+      {/* La 1.ª del año de un animal al que le falta algo: avisa qué se le va a
+          exigir desde la próxima y deja seguir. Nunca con `sinFuncionales`:
+          la API manda uno u otro, no los dos. */}
+      {!sinFuncionales && !!adnAf?.aviso && (
+        <Text style={{ fontFamily: F.body, fontSize: 12.5, color: t.textDim, marginHorizontal: 20, lineHeight: 18 }}>
+          {adnAf.aviso}
         </Text>
       )}
       <View style={{ marginHorizontal: 20, gap: 14 }}>

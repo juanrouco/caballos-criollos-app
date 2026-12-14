@@ -2566,3 +2566,96 @@ describe('AltaInscripcionScreen — costo de cada opción al elegir', () => {
     expect(await utils.findByText('Confirmar inscripción')).toBeTruthy();
   });
 });
+
+// ADN y Aprobación Funcional (#417): desde la 2.ª inscripción del año a pruebas
+// funcionales el animal las necesita, y la regla rige para eventos desde 2027.
+// El dato viene con el animal (A2, que ya manda `evento`), y acá se verifica
+// que la pantalla lo use para ofrecer o no las pruebas.
+describe('AltaInscripcionScreen — ADN y Aprobación Funcional', () => {
+  const SIN_ADN = 'El animal no tiene ADN finalizado. Desde la segunda inscripción a pruebas funcionales del año se exige ADN.';
+  const SIN_AF = 'El animal no tiene la Aprobación Funcional. Desde la segunda inscripción a pruebas funcionales del año se exige.';
+  const PROXIMA = 'Esta es la primera inscripción del animal a pruebas funcionales del año. Desde la próxima se le va a exigir la Aprobación Funcional, que hoy no tiene.';
+
+  const conAdnAf = (adn_af) => ({ ...ANIMAL, adn_af });
+
+  test('sin ADN ni AF no se ofrece ninguna prueba, y se dice por qué', async () => {
+    api.buscarAnimalesAlta.mockResolvedValue([conAdnAf({
+      rige: true,
+      inscribible_funcional: false,
+      errores: [
+        { codigo: 'AdnFaltante', mensaje: SIN_ADN },
+        { codigo: 'FuncionalNoAprobado', mensaje: SIN_AF },
+      ],
+      aviso: null,
+    })]);
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    // Ninguna funcional: el corte es de la sección entera, rodeo incluido.
+    expect(utils.queryByLabelText('Rienda · Mayor')).toBeNull();
+    expect(utils.queryByLabelText('Paleteada · Mayor')).toBeNull();
+    // Los textos son los del servidor, tal cual vinieron.
+    expect(utils.getByText(SIN_ADN)).toBeTruthy();
+    expect(utils.getByText(SIN_AF)).toBeTruthy();
+  });
+
+  test('la morfología se sigue ofreciendo: la regla es sólo de funcionales', async () => {
+    api.buscarAnimalesAlta.mockResolvedValue([conAdnAf({
+      rige: true, inscribible_funcional: false,
+      errores: [{ codigo: 'AdnFaltante', mensaje: SIN_ADN }], aviso: null,
+    })]);
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    // Y el alta puede seguir con sólo morfología elegida.
+    fireEvent.press(utils.getByText('No participa'));
+    await ponerJinete(utils, 'Elegir jinete');
+    fireEvent.press(utils.getByText('Continuar'));
+    expect(await utils.findByText('Confirmar inscripción')).toBeTruthy();
+  });
+
+  test('en la 1.ª del año avisa qué se le va a exigir, y deja elegir', async () => {
+    api.buscarAnimalesAlta.mockResolvedValue([conAdnAf({
+      rige: true, inscribible_funcional: true, errores: [],
+      aviso: { codigo: 'AdnAfProximaInscripcion', mensaje: PROXIMA },
+    })]);
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    expect(utils.getByText(PROXIMA)).toBeTruthy();
+    expect(utils.getByLabelText('Rienda · Mayor')).toBeTruthy();
+  });
+
+  test('un evento anterior a 2027 no muestra nada y ofrece todo', async () => {
+    api.buscarAnimalesAlta.mockResolvedValue([conAdnAf({
+      rige: false, inscribible_funcional: true, errores: [], aviso: null,
+    })]);
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    expect(utils.getByLabelText('Rienda · Mayor')).toBeTruthy();
+    expect(utils.queryByText(SIN_ADN)).toBeNull();
+  });
+
+  test('sin el campo (API vieja o animal ajeno) el alta sigue como siempre', async () => {
+    // `adn_af` ausente es SIN DATO, no «no puede»: si bloqueara, un deploy que
+    // dejara de mandarlo dejaría a todos sin funcionales.
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    expect(utils.getByLabelText('Rienda · Mayor')).toBeTruthy();
+    expect(utils.getByLabelText('Paleteada · Mayor')).toBeTruthy();
+  });
+
+  test('aunque rija, un animal inscribible no ve ningún texto de ADN', async () => {
+    api.buscarAnimalesAlta.mockResolvedValue([conAdnAf({
+      rige: true, inscribible_funcional: true, errores: [], aviso: null,
+    })]);
+    const utils = renderAlta();
+    await hastaParticipacion(utils);
+
+    expect(utils.getByLabelText('Rienda · Mayor')).toBeTruthy();
+    expect(utils.queryByText(SIN_ADN)).toBeNull();
+    expect(utils.queryByText(PROXIMA)).toBeNull();
+  });
+});
