@@ -72,11 +72,20 @@ export function textoErrorInscripcion(codigo) {
 
 // Los errores del 422, listos para mostrar: el texto más de qué prueba habla,
 // cuando la regla es de una prueba y no del formulario entero.
+//
+// ⚠️ Si el error trae `mensaje`, gana ése y no se traduce el código. Es la
+// excepción a la regla de arriba, y es del contrato (#417): los códigos de ADN
+// y Aprobación Funcional son los únicos que vienen con texto, porque
+// `AdnNoAdmitido` nombra el resultado real del análisis —su código y su
+// descripción— que la app no conoce. Vale para cualquier código futuro que
+// traiga `mensaje`: un texto del servidor siempre le dice más al socio que el
+// genérico. El costo es que esos textos vienen en tercera persona y el resto de
+// la app habla en segunda.
 export function describirErrores(errores) {
   if (!Array.isArray(errores)) return [];
   return errores.map((e) => ({
     codigo: e?.codigo || null,
-    texto: textoErrorInscripcion(e?.codigo),
+    texto: e?.mensaje || textoErrorInscripcion(e?.codigo),
     campo: e?.campo || null,
     prueba: e?.prueba ?? null,
     categoria: e?.categoria ?? null,

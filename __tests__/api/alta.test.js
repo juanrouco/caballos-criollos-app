@@ -78,6 +78,73 @@ describe('mappers del alta', () => {
     expect(mapAnimalAlta({ id: 'exis:1' }).castrado).toBeNull();
   });
 
+  test('adn_af llega mapeado, con los textos del servidor intactos', () => {
+    // Los `mensaje` los escribe el servidor y son los mismos que muestra la
+    // web: la app no los traduce ni los reescribe (#417).
+    const a = mapAnimalAlta({
+      id: 'pdre:900001',
+      adn_af: {
+        rige: true,
+        inscribible_funcional: false,
+        errores: [
+          { codigo: 'AdnFaltante', mensaje: 'El animal no tiene ADN finalizado. Desde la segunda inscripción a pruebas funcionales del año se exige ADN.' },
+          { codigo: 'FuncionalNoAprobado', mensaje: 'El animal no tiene la Aprobación Funcional. Desde la segunda inscripción a pruebas funcionales del año se exige.' },
+        ],
+        aviso: null,
+      },
+    });
+    expect(a.adnAf.rige).toBe(true);
+    expect(a.adnAf.inscribibleFuncional).toBe(false);
+    expect(a.adnAf.errores).toHaveLength(2);
+    expect(a.adnAf.errores[0].codigo).toBe('AdnFaltante');
+    expect(a.adnAf.errores[0].mensaje).toMatch(/no tiene ADN finalizado/);
+    expect(a.adnAf.aviso).toBeNull();
+  });
+
+  test('el aviso de la 1.ª del año viaja como texto plano', () => {
+    const a = mapAnimalAlta({
+      id: 'pdre:900002',
+      adn_af: {
+        rige: true,
+        inscribible_funcional: true,
+        errores: [],
+        aviso: { codigo: 'AdnAfProximaInscripcion', mensaje: 'Esta es la primera inscripción del animal a pruebas funcionales del año. Desde la próxima se le va a exigir la Aprobación Funcional, que hoy no tiene.' },
+      },
+    });
+    expect(a.adnAf.inscribibleFuncional).toBe(true);
+    expect(a.adnAf.errores).toEqual([]);
+    expect(a.adnAf.aviso).toMatch(/Desde la próxima/);
+  });
+
+  test('adn_af es tri-estado: ausente y null son «sin dato», no «no puede»', () => {
+    // Sale null sin `evento` en la consulta, con un evento inexistente o si el
+    // animal no es del socio. Mismo motivo que `propio` y `castrado`: si un
+    // deploy dejara de mandarlo, el alta vuelve al 422 al confirmar en vez de
+    // dejar al socio sin ninguna prueba para elegir.
+    expect(mapAnimalAlta({ id: 'exis:1' }).adnAf).toBeNull();
+    expect(mapAnimalAlta({ id: 'exis:1', adn_af: null }).adnAf).toBeNull();
+  });
+
+  test('un evento anterior a 2027 viene con rige false y nada que mostrar', () => {
+    const a = mapAnimalAlta({
+      id: 'pdre:900003',
+      adn_af: { rige: false, inscribible_funcional: true, errores: [], aviso: null },
+    });
+    expect(a.adnAf.rige).toBe(false);
+    expect(a.adnAf.inscribibleFuncional).toBe(true);
+    expect(a.adnAf.errores).toEqual([]);
+  });
+
+  test('un error de adn_af sin mensaje se descarta: no hay texto que mostrar', () => {
+    // La app no traduce estos códigos —`AdnNoAdmitido` nombra el resultado real
+    // del análisis—, así que un error sin texto no deja nada que decir.
+    const a = mapAnimalAlta({
+      id: 'pdre:900004',
+      adn_af: { rige: true, inscribible_funcional: false, errores: [{ codigo: 'AdnFaltante' }], aviso: null },
+    });
+    expect(a.adnAf.errores).toEqual([]);
+  });
+
   test('mapOpciones arma pruebas con su modalidad y el cupo de cada categoría', () => {
     const o = mapOpciones({
       morfologia: { categoria: { id: 12, nombre: 'Potrancas' }, habilitada: true },
@@ -340,6 +407,36 @@ describe('textos de los errores del 422', () => {
       texto: 'Falta elegir el jinete de esta prueba.',
       campo: null, prueba: 2, categoria: 7,
     });
+  });
+
+  test('si el error trae mensaje, ése gana y no se traduce el código', () => {
+    // Los tres códigos de ADN y AF (#417) son los únicos que vienen con texto,
+    // y el de `AdnNoAdmitido` nombra el resultado real del análisis: la app no
+    // lo puede escribir. Sin esto caían en el genérico y el socio no se
+    // enteraba de que le falta el ADN.
+    const d = describirErrores([
+      { codigo: 'AdnNoAdmitido', campo: null, prueba: null, categoria: null,
+        mensaje: 'El resultado de ADN del animal (13 - PADRE Y MADRE NO ANALIZADOS/NO INFORMADOS) no es admitido. Desde la segunda inscripción a pruebas funcionales del año se exige un resultado admitido.' },
+    ]);
+    expect(d[0].texto).toMatch(/13 - PADRE Y MADRE NO ANALIZADOS/);
+    expect(d[0].texto).not.toBe('Esta inscripción no cumple una regla del evento.');
+  });
+
+  test('un código nuevo con mensaje y uno viejo sin él conviven', () => {
+    // El caso 5 del contrato: cada uno por su camino, en el mismo 422.
+    const d = describirErrores([
+      { codigo: 'AdnFaltante', campo: null, prueba: null, categoria: null,
+        mensaje: 'El animal no tiene ADN finalizado.' },
+      { codigo: 'JineteFaltante', campo: 'jinete', prueba: 3, categoria: 12 },
+    ]);
+    expect(d[0].texto).toBe('El animal no tiene ADN finalizado.');
+    expect(d[1].texto).toBe('Falta elegir el jinete de esta prueba.');
+    expect(d[1].prueba).toBe(3);
+  });
+
+  test('sin mensaje se sigue traduciendo por código, como siempre', () => {
+    const d = describirErrores([{ codigo: 'CupoLleno', mensaje: null }]);
+    expect(d[0].texto).toBe('Esta categoría ya no tiene cupo.');
   });
 
   test('los choques de equipo hablan de categoría, no de prueba', () => {

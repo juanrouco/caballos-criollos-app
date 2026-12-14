@@ -107,6 +107,41 @@ export function mapAnimalAlta(a) {
     // decide es la pantalla, combinando los dos (#2). Tri-estado como `propio`
     // y por el mismo motivo: ausente es «no lo sé» y no bloquea nada.
     castrado: a.castrado ?? null,
+    adnAf: mapAdnAf(a.adn_af),
+  };
+}
+
+// ADN y Aprobación Funcional (#417): desde la 2.ª inscripción del año a pruebas
+// funcionales, el animal necesita ADN finalizado con un resultado admitido y la
+// AF aprobada. Rige para eventos desde 2027.
+//
+// ⚠️ `null` es SIN DATO, no «no puede»: sale así sin `evento` en la consulta,
+// con un evento inexistente, o si el animal no es del socio. Tri-estado como
+// `propio` y `castrado`, y por lo mismo — una API que deje de mandar el campo
+// vuelve al comportamiento de antes (el 422 al confirmar) en vez de dejar al
+// socio sin ninguna prueba para elegir.
+//
+// Sólo mira al animal que se inscribe: ni el compañero de yunta ni los
+// integrantes del equipo se evalúan por esta regla (confirmado con el backend),
+// así que la búsqueda de compañeros no necesita `evento` ni mira este campo.
+//
+// Es una AYUDA, no una garantía: entre esta lectura y el POST puede entrar otra
+// inscripción, y el 422 valida de nuevo con los mismos códigos y textos.
+export function mapAdnAf(x) {
+  if (!x || typeof x !== 'object') return null;
+  return {
+    // false para un evento anterior a 2027: ahí no hay nada que mostrar.
+    rige: !!x.rige,
+    inscribibleFuncional: x.inscribible_funcional !== false,
+    // Los textos los escribe el SERVIDOR y son los mismos que muestra la web.
+    // La app no los traduce: `AdnNoAdmitido` nombra el resultado real del
+    // análisis, que acá no se conoce.
+    errores: (Array.isArray(x.errores) ? x.errores : [])
+      .filter((e) => e && e.mensaje)
+      .map((e) => ({ codigo: e.codigo || null, mensaje: texto(e.mensaje) })),
+    // La 1.ª del año a la que le falta algo que se le va a exigir desde la
+    // próxima. Informa, no bloquea.
+    aviso: x.aviso?.mensaje ? texto(x.aviso.mensaje) : null,
   };
 }
 
