@@ -32,7 +32,16 @@ beforeEach(() => {
   SecureStore.__reset();
   api.logout.mockReset();
   api.logout.mockImplementation(async () => { session.clearSession(); });
+  api.fetchPerfil.mockReset();
+  api.fetchPerfil.mockResolvedValue({ perfil: {} });
 });
+
+const PERFIL = {
+  perfil: {
+    id: 1234, nombre: 'QA', apellido: 'CDEV', email: 'qa@example.invalid',
+    socio: { numero: '4567', categoria: 'Activo', nombre_padron: 'QA CDEV' },
+  },
+};
 
 // Botón para abrir el menú desde afuera del MenuLayer (simula la hamburguesa).
 // Expone `menuOpen` como texto para poder assertir el cierre sin depender de la
@@ -111,5 +120,85 @@ describe('MenuLayer / drawer', () => {
     expect(api.logout).toHaveBeenCalled();
     expect(await findByText('MENU_CLOSED')).toBeTruthy();
     expect(session.getSession()).toBeNull();
+  });
+});
+
+// El encabezado del drawer: la marca cuando no hay a quién nombrar, y el nombre
+// del socio cuando sí. Todo lo que puede salir mal —sin sesión, perfil que
+// viaja, perfil que falla, cuenta sin número— termina en el encabezado de
+// siempre, que es verdad para cualquiera.
+describe('MenuLayer / encabezado', () => {
+  test('sin sesión muestra la marca y no pide el perfil', async () => {
+    const { getByText, findByText, queryByText } = renderMenu();
+    fireEvent.press(getByText('ABRIR'));
+    await findByText('Mi cuenta');
+    expect(getByText('Caballos Criollos')).toBeTruthy();
+    expect(getByText('ASOC. CRIADORES · ACCC')).toBeTruthy();
+    expect(queryByText(/SOCIO N°/)).toBeNull();
+    expect(api.fetchPerfil).not.toHaveBeenCalled();
+  });
+
+  test('con sesión muestra el nombre y el número de socio', async () => {
+    api.fetchPerfil.mockResolvedValue(PERFIL);
+    await SecureStore.setItemAsync('auth.sesion', JSON.stringify(SESION));
+    const { getByText, findByText, queryByText } = renderMenu();
+    fireEvent.press(getByText('ABRIR'));
+
+    expect(await findByText('QA CDEV')).toBeTruthy();
+    expect(getByText('SOCIO N° 4567')).toBeTruthy();
+    expect(queryByText('Caballos Criollos')).toBeNull();
+    expect(queryByText('ASOC. CRIADORES · ACCC')).toBeNull();
+  });
+
+  test('el perfil se pide recién al abrir el menú, y una sola vez', async () => {
+    api.fetchPerfil.mockResolvedValue(PERFIL);
+    await SecureStore.setItemAsync('auth.sesion', JSON.stringify(SESION));
+    const { getByText, findByText } = renderMenu();
+    await findByText('MENU_CLOSED');
+    expect(api.fetchPerfil).not.toHaveBeenCalled();
+
+    fireEvent.press(getByText('ABRIR'));
+    await findByText('QA CDEV');
+    fireEvent.press(getByText('Inicio')); // cierra el menú
+    fireEvent.press(getByText('ABRIR'));
+    await findByText('QA CDEV');
+    expect(api.fetchPerfil).toHaveBeenCalledTimes(1);
+  });
+
+  test('una cuenta sin número de socio deja la línea de la marca', async () => {
+    api.fetchPerfil.mockResolvedValue({ perfil: { id: 1234, nombre: 'QA', apellido: 'CDEV', socio: null } });
+    await SecureStore.setItemAsync('auth.sesion', JSON.stringify(SESION));
+    const { getByText, findByText, queryByText } = renderMenu();
+    fireEvent.press(getByText('ABRIR'));
+
+    expect(await findByText('QA CDEV')).toBeTruthy();
+    expect(getByText('ASOC. CRIADORES · ACCC')).toBeTruthy();
+    expect(queryByText(/SOCIO N°/)).toBeNull();
+  });
+
+  test('si el perfil falla, el encabezado queda como estaba', async () => {
+    api.fetchPerfil.mockRejectedValue(new Error('sin red'));
+    await SecureStore.setItemAsync('auth.sesion', JSON.stringify(SESION));
+    const { getByText, findByText } = renderMenu();
+    fireEvent.press(getByText('ABRIR'));
+
+    expect(await findByText('Cerrar sesión')).toBeTruthy(); // hay sesión igual
+    expect(getByText('Caballos Criollos')).toBeTruthy();
+    expect(getByText('ASOC. CRIADORES · ACCC')).toBeTruthy();
+  });
+
+  test('al cerrar sesión el nombre se va del encabezado', async () => {
+    api.fetchPerfil.mockResolvedValue(PERFIL);
+    await SecureStore.setItemAsync('auth.sesion', JSON.stringify(SESION));
+    const { getByText, findByText, queryByText } = renderMenu();
+    fireEvent.press(getByText('ABRIR'));
+    await findByText('QA CDEV');
+
+    fireEvent.press(getByText('Cerrar sesión'));
+    await findByText('MENU_CLOSED');
+
+    fireEvent.press(getByText('ABRIR'));
+    expect(await findByText('Caballos Criollos')).toBeTruthy();
+    expect(queryByText('QA CDEV')).toBeNull();
   });
 });
