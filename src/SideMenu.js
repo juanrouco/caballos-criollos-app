@@ -5,6 +5,7 @@ import { Icon, Crest, Divider, F } from './components';
 import { withAlpha } from './theme';
 import { useMenu } from './MenuContext';
 import { useAuth } from './AuthContext';
+import { fetchPerfil, mapPerfil } from './api';
 import { navigationRef } from './navigation';
 import ReglamentosScreen from './screens/ReglamentosScreen';
 import MapaScreen from './screens/MapaScreen';
@@ -78,12 +79,35 @@ function MenuDrawer({ t, topInset, bottomInset, open, onClose, onSelect }) {
   const { width } = useWindowDimensions();
   // Cerrar sesión vive acá además de en Mi cuenta: es la acción que el socio
   // busca sin querer entrar a ver sus datos. Sólo aparece con sesión abierta.
-  const { status, logout } = useAuth();
+  const { status, usuarioId, logout } = useAuth();
   const [saliendo, setSaliendo] = React.useState(false);
   const onLogout = React.useCallback(async () => {
     setSaliendo(true);
     try { await logout(); } finally { setSaliendo(false); onClose(); }
   }, [logout, onClose]);
+
+  // El nombre del socio en el encabezado. Se pide la primera vez que se abre el
+  // menú con sesión —no al arrancar la app—: un nombre que nadie está mirando
+  // no justifica un request. Queda cacheado mientras dure la sesión, y se tira
+  // cuando cambia la cuenta, para que el menú no muestre el nombre del anterior.
+  //
+  // El error se traga a propósito: sin perfil el encabezado queda como estaba y
+  // el socio no pierde nada. Un cartel ahí sería ruido en el lugar equivocado.
+  const [perfil, setPerfil] = React.useState(null);
+  React.useEffect(() => { setPerfil(null); }, [usuarioId]);
+  React.useEffect(() => {
+    if (!open || status !== 'in' || perfil) return undefined;
+    let cancelado = false;
+    fetchPerfil()
+      .then((r) => { if (!cancelado) setPerfil(mapPerfil(r?.perfil) || null); })
+      .catch(() => {});
+    return () => { cancelado = true; };
+  }, [open, status, perfil, usuarioId]);
+  // Sin sesión, mientras el perfil viaja o si falló, el encabezado es el de
+  // siempre. El número de socio sólo acompaña al nombre: una cuenta sin número
+  // deja la línea de la marca, que es verdad para cualquiera.
+  const nombre = status === 'in' ? perfil?.nombre : null;
+  const numeroSocio = perfil?.socio?.numero;
   const PANEL = Math.min(340, Math.round(width * 0.84));
   // Ir a una tab del footer desde el menú: cierra el drawer y cambia de tab.
   const onNavigateTab = React.useCallback((tab) => {
@@ -126,8 +150,10 @@ function MenuDrawer({ t, topInset, bottomInset, open, onClose, onSelect }) {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: t.border }}>
             <Crest size={38} color={t.text} bg={t.surface} ring={withAlpha(t.accent, 0.4)} horse />
             <View style={{ flex: 1 }}>
-              <Text style={{ fontFamily: F.display, fontSize: 17, color: t.text }} numberOfLines={1}>Caballos Criollos</Text>
-              <Text style={{ fontFamily: F.body, fontSize: 9.5, color: t.textMute, letterSpacing: 1.6, marginTop: 3 }}>ASOC. CRIADORES · ACCC</Text>
+              <Text style={{ fontFamily: F.display, fontSize: 17, color: t.text }} numberOfLines={1}>{nombre || 'Caballos Criollos'}</Text>
+              <Text style={{ fontFamily: F.body, fontSize: 9.5, color: t.textMute, letterSpacing: 1.6, marginTop: 3 }} numberOfLines={1}>
+                {nombre && numeroSocio ? `SOCIO N° ${numeroSocio}` : 'ASOC. CRIADORES · ACCC'}
+              </Text>
             </View>
             <TouchableOpacity onPress={onClose} accessibilityLabel="Cerrar menú" style={{ width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="x" size={20} color={t.textMute} />
