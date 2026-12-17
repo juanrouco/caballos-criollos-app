@@ -43,7 +43,8 @@
           "photosPermission": "La app usa tus fotos para adjuntar el frente y el dorso del DNI al dar de alta un jinete.",
           "cameraPermission": "La app usa la cámara para sacarle una foto al frente y al dorso del DNI al dar de alta un jinete."
         }
-      ]
+      ],
+      "./plugins/withCamaraOpcional"
     ]
   }
 }

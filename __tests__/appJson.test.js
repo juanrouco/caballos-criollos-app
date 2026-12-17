@@ -18,6 +18,12 @@ describe('app.json', () => {
     expect(app.expo.scheme).toBe('caballoscriollos');
   });
 
+  test('sigue registrado el plugin que hace opcional la cámara', () => {
+    // Sin él, el permiso de cámara de expo-image-picker vuelve a filtrar en
+    // Play a los aparatos que no la tienen. Ver plugins/withCamaraOpcional.js.
+    expect(app.expo.plugins).toContain('./plugins/withCamaraOpcional');
+  });
+
   test('el bundle y el package siguen siendo los publicados', () => {
     // Cambiarlos después de publicar rompe la app en los teléfonos que ya la
     // tienen, y en iOS no se puede deshacer.
