@@ -6,6 +6,7 @@ import { render, fireEvent, waitFor } from '@testing-library/react-native';
 jest.mock('../../src/api', () => {
   const session = jest.requireActual('../../src/api/session');
   const jinetes = jest.requireActual('../../src/api/jinetes');
+  const socios = jest.requireActual('../../src/api/socios');
   return {
     ...session,
     login: jest.fn(), logout: jest.fn(), cambiarClave: jest.fn(), fetchPerfil: jest.fn(),
@@ -14,6 +15,12 @@ jest.mock('../../src/api', () => {
     altaJinete: jest.fn(),
     mapJineteCreado: jinetes.mapJineteCreado,
     cuitValido: jinetes.cuitValido,
+    menorDe18: jinetes.menorDe18,
+    VINCULOS: jinetes.VINCULOS,
+    // El buscador de socios del pedido de bonificación: sólo se mockea la red.
+    buscarSocios: jest.fn(),
+    mapBusquedaSocios: socios.mapBusquedaSocios,
+    valeBuscar: socios.valeBuscar,
   };
 });
 
@@ -76,6 +83,8 @@ beforeEach(() => {
   session.clearSession();
   SecureStore.__reset();
   api.altaJinete.mockReset();
+  api.buscarSocios.mockReset();
+  api.buscarSocios.mockResolvedValue({ sugeridos: [], elegido: null, resultados: [] });
   ImagePicker.launchImageLibraryAsync.mockReset();
   ImagePicker.launchCameraAsync.mockReset();
   ImagePicker.requestMediaLibraryPermissionsAsync.mockResolvedValue({ granted: true });
@@ -286,5 +295,156 @@ describe('AltaJineteScreen · los errores', () => {
     ImagePicker.launchImageLibraryAsync.mockRejectedValueOnce(new Error('no'));
     fireEvent.press(await r.findByLabelText('Agregar la foto del frente del DNI'));
     await waitFor(() => expect(avisos).toContain('No pudimos abrir las fotos'));
+  });
+});
+
+// ── El pedido de bonificación (#434 etapa e) ──────────────────────
+//
+// Tildar «bonificado» ya no exime: abre un pedido que resuelve la ACCC, y el
+// pedido lleva el socio que lo bonifica y el vínculo. Van los dos o ninguno:
+// con uno solo el servidor contesta 422, y un 422 llega con las dos fotos ya
+// subidas.
+const SOCIO = { id: 1234, numero: '4321', nombre: 'PEREZ JUAN' };
+const OTRO = { id: 1290, numero: '5011', nombre: 'PEREZ MARIA' };
+
+describe('AltaJineteScreen · el pedido de bonificación', () => {
+  test('el tilde pide el socio y el vínculo, y sin los dos no se envía', async () => {
+    const r = await renderLogueada();
+    await completar(r);
+    fireEvent.press(r.getByLabelText('Está bonificado'));
+    await r.findByLabelText('Socio que lo bonifica');
+    fireEvent.press(r.getByText('Dar de alta'));
+    expect(api.altaJinete).not.toHaveBeenCalled();
+  });
+
+  test('al abrirlo busca los sugeridos de la cuenta y preselecciona el único', async () => {
+    api.buscarSocios.mockResolvedValue({ sugeridos: [SOCIO], elegido: 1234, resultados: [SOCIO] });
+    const r = await renderLogueada();
+    fireEvent.press(await r.findByLabelText('Está bonificado'));
+    await waitFor(() => expect(api.buscarSocios).toHaveBeenCalledWith(''));
+    // Preseleccionado: ya se muestra elegido, con el botón para cambiarlo.
+    await r.findByLabelText('Cambiar el socio que lo bonifica');
+    expect(r.getByText('Socio N° 4321')).toBeTruthy();
+  });
+
+  test('con varios sugeridos no elige por el socio: los muestra', async () => {
+    api.buscarSocios.mockResolvedValue({ sugeridos: [SOCIO, OTRO], elegido: null, resultados: [SOCIO, OTRO] });
+    const r = await renderLogueada();
+    fireEvent.press(await r.findByLabelText('Está bonificado'));
+    await r.findByLabelText('Elegir a PEREZ JUAN, socio N° 4321');
+    expect(r.getByLabelText('Elegir a PEREZ MARIA, socio N° 5011')).toBeTruthy();
+    expect(r.queryByLabelText('Cambiar el socio que lo bonifica')).toBeNull();
+  });
+
+  test('manda el id del socio y el vínculo', async () => {
+    api.buscarSocios.mockResolvedValue({ sugeridos: [SOCIO, OTRO], elegido: null, resultados: [SOCIO, OTRO] });
+    const r = await renderLogueada();
+    await completar(r);
+    fireEvent.press(r.getByLabelText('Está bonificado'));
+    fireEvent.press(await r.findByLabelText('Elegir a PEREZ MARIA, socio N° 5011'));
+    fireEvent.press(r.getByLabelText('Empleado'));
+    api.altaJinete.mockResolvedValueOnce({ id: 9, nombre: 'Juan', apellido: 'Pérez', validado: false, siguiente: 'esperar_validacion' });
+    fireEvent.press(r.getByText('Dar de alta'));
+    await waitFor(() => expect(api.altaJinete).toHaveBeenCalled());
+    expect(api.altaJinete.mock.calls[0][0]).toMatchObject({
+      bonificado: true, socioId: 1290, vinculo: 'empleado',
+    });
+  });
+
+  test('un menor de 18 sólo puede ir como hijo: no se ofrece otro vínculo', async () => {
+    const r = await renderLogueada();
+    fireEvent.changeText(await r.findByLabelText('Fecha de nacimiento'), '01012015');
+    fireEvent.press(r.getByLabelText('Está bonificado'));
+    await r.findByLabelText('Hijo / hija');
+    expect(r.queryByLabelText('Empleado')).toBeNull();
+    expect(r.queryByLabelText('Padre / madre')).toBeNull();
+    expect(r.getByText(/sólo puede ir como hijo o hija/i)).toBeTruthy();
+  });
+
+  test('cambiar la fecha a un menor corrige el vínculo ya elegido', async () => {
+    const r = await renderLogueada();
+    fireEvent.changeText(await r.findByLabelText('Fecha de nacimiento'), '12051980');
+    fireEvent.press(r.getByLabelText('Está bonificado'));
+    fireEvent.press(await r.findByLabelText('Empleado'));
+    fireEvent.changeText(r.getByLabelText('Fecha de nacimiento'), '01012015');
+    await waitFor(() => expect(r.queryByLabelText('Empleado')).toBeNull());
+    expect(r.getByLabelText('Hijo / hija').props.accessibilityState.checked).toBe(true);
+  });
+
+  test('el 422 del pedido se muestra abajo del campo que dice `campos`', async () => {
+    api.buscarSocios.mockResolvedValue({ sugeridos: [SOCIO], elegido: 1234, resultados: [SOCIO] });
+    const r = await renderLogueada();
+    await completar(r);
+    fireEvent.press(r.getByLabelText('Está bonificado'));
+    await r.findByLabelText('Cambiar el socio que lo bonifica');
+    fireEvent.press(r.getByLabelText('Empleado'));
+    api.altaJinete.mockRejectedValueOnce(new ApiError({
+      path: '/jinetes/alta', status: 422, code: 'entrada_invalida', campos: ['vinculo'],
+    }));
+    fireEvent.press(r.getByText('Dar de alta'));
+    // Dos veces: el cartel de arriba y, pegado al campo, el del vínculo. Es lo
+    // mismo que hace el 400 de un solo campo del resto del formulario.
+    const avisos = await r.findAllByText(/Elegí el vínculo con el socio/i);
+    expect(avisos.length).toBeGreaterThan(0);
+  });
+
+  test('el 429 del buscador dice que espere, no que reintente', async () => {
+    // Son 60 búsquedas cada 10 minutos por cuenta, contadas junto con las de
+    // la web: reintentar al toque no sirve.
+    api.buscarSocios.mockRejectedValue(new ApiError({
+      path: '/socios/buscar', status: 429, code: 'limite',
+    }));
+    const r = await renderLogueada();
+    fireEvent.press(await r.findByLabelText('Está bonificado'));
+    await r.findByText(/Demasiadas búsquedas/i);
+  });
+
+  test('sin sugeridos y sin buscar nada, no dice que no existe ninguno', async () => {
+    // Una cuenta sin socios sugeridos no es una búsqueda sin resultados: todavía
+    // no se buscó nada.
+    const r = await renderLogueada();
+    fireEvent.press(await r.findByLabelText('Está bonificado'));
+    await r.findByText(/Buscalo por el apellido/i);
+    expect(r.queryByText(/No encontramos ningún socio/i)).toBeNull();
+  });
+
+  test('al enfocar el buscador sube el bloque: si no, el teclado tapa los resultados', async () => {
+    // Los resultados salen abajo del campo. Con el teclado abierto quedan
+    // tapados y parece que la búsqueda no trajo nada.
+    const { ScrollView } = require('react-native');
+    const scrollTo = jest.spyOn(ScrollView.prototype, 'scrollTo').mockImplementation(() => {});
+    const r = await renderLogueada();
+    fireEvent.press(await r.findByLabelText('Está bonificado'));
+    const campo = await r.findByLabelText('Socio que lo bonifica');
+    fireEvent(campo, 'layout', { nativeEvent: { layout: { y: 900 } } });
+    fireEvent(campo, 'focus');
+    await waitFor(() => expect(scrollTo).toHaveBeenCalled());
+    scrollTo.mockRestore();
+  });
+
+  test('menos de 3 letras no gasta una búsqueda', async () => {
+    const r = await renderLogueada();
+    fireEvent.press(await r.findByLabelText('Está bonificado'));
+    await waitFor(() => expect(api.buscarSocios).toHaveBeenCalledTimes(1)); // la de los sugeridos
+    fireEvent.changeText(r.getByLabelText('Socio que lo bonifica'), 'pe');
+    await waitFor(() => expect(r.getByText(/al menos 3 letras/i)).toBeTruthy());
+    expect(api.buscarSocios).toHaveBeenCalledTimes(1);
+  });
+
+  test('con 3 letras busca, pero recién cuando para de escribir', async () => {
+    jest.useFakeTimers();
+    try {
+      const r = await renderLogueada();
+      fireEvent.press(await r.findByLabelText('Está bonificado'));
+      await waitFor(() => expect(api.buscarSocios).toHaveBeenCalledTimes(1));
+      fireEvent.changeText(r.getByLabelText('Socio que lo bonifica'), 'per');
+      fireEvent.changeText(r.getByLabelText('Socio que lo bonifica'), 'perez');
+      // Todavía no: el cupo de la cuenta no se gasta tecla por tecla.
+      expect(api.buscarSocios).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(api.buscarSocios).toHaveBeenCalledTimes(2));
+      expect(api.buscarSocios).toHaveBeenLastCalledWith('perez');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

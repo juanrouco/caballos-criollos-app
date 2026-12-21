@@ -448,6 +448,11 @@ const CAMPOS_ALTA_JINETE = {
   fecha_nacimiento: 'La fecha de nacimiento no es válida.',
   socio: 'No pudimos registrar si es socio.',
   bonificado: 'No pudimos registrar si está bonificado.',
+  // El pedido de bonificación. El servidor no mira la categoría ni el cupo del
+  // socio (no revela el tipo de nadie): sólo que exista, que el vínculo esté en
+  // la lista y que un menor de 18 vaya como hijo. Los textos dicen eso.
+  socio_id: 'Elegí de la lista el socio que lo bonifica.',
+  vinculo: 'Elegí el vínculo con el socio. Si el jinete es menor de 18, sólo puede ser hijo o hija.',
   observaciones: 'Las observaciones tienen algún carácter que no podemos guardar.',
   dni_frente: 'La foto del frente del DNI no sirve: tiene que ser jpg, png o gif.',
   dni_dorso: 'La foto del dorso del DNI no sirve: tiene que ser jpg, png o gif.',
@@ -498,4 +503,41 @@ export function errorAltaJinete(e) {
   }
   if (!e?.status && e?.message) return { texto: e.message, reintentable: true, campos: null };
   return { texto: ALTA_JINETE_GENERICO, reintentable: true, campos: null };
+}
+
+// ── El buscador de socios (POST /socios/buscar) ────────────────────
+//
+// El 429 `limite` no es una falla ni un error de red: la cuenta gastó sus 60
+// búsquedas de 10 minutos (o las 200 del día), contadas junto con las de la
+// web. Es el único caso donde reintentar al toque no sirve, así que se dice lo
+// que hay que hacer — esperar — y no «probá de nuevo».
+const BUSCAR_SOCIO_GENERICO = 'No pudimos buscar socios. Probá de nuevo en un rato.';
+
+export function errorBuscarSocio(e) {
+  if (e?.code === 'limite') {
+    return { texto: 'Demasiadas búsquedas, esperá unos minutos.', reintentable: false };
+  }
+  if (e?.code === 'entrada_invalida') {
+    return { texto: 'Esa búsqueda no es válida. Probá con el nombre o el número del socio.', reintentable: false };
+  }
+  const u = textoUsuario(e?.code);
+  if (u) return { texto: u, reintentable: false };
+  // `no_configurado` es un problema del servidor, no del socio: no hay nada que
+  // corregir del lado de la app, así que va con el resto de los 503.
+  if (e?.code === 'no_configurado' || e?.code === 'base_no_disponible' || e?.status >= 500) {
+    return { texto: 'El buscador de socios no responde. Probá de nuevo en un rato.', reintentable: true };
+  }
+  if (!e?.status && e?.message) return { texto: e.message, reintentable: true };
+  return { texto: BUSCAR_SOCIO_GENERICO, reintentable: true };
+}
+
+// ── Mis bonificaciones (GET /perfil/bonificaciones) ────────────────
+export function errorBonificaciones(e) {
+  const u = textoUsuario(e?.code);
+  if (u) return { texto: u, reintentable: false };
+  if (e?.code === 'base_no_disponible' || e?.status >= 500) {
+    return { texto: 'No pudimos traer tus bonificaciones. Probá de nuevo en un rato.', reintentable: true };
+  }
+  if (!e?.status && e?.message) return { texto: e.message, reintentable: true };
+  return { texto: 'No pudimos traer tus bonificaciones.', reintentable: true };
 }
