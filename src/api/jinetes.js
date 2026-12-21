@@ -18,8 +18,32 @@
 
 import { apiPostFormAuth } from './client';
 import { fixCp1252 } from '../format';
+import { todayISO } from './utils';
 
 const texto = (s) => (s ? fixCp1252(String(s)) : null);
+
+// Los vínculos del pedido de bonificación (#434 etapa e). La clave es la del
+// contrato; el rótulo, el de la web.
+export const VINCULOS = [
+  { id: 'padre_madre', label: 'Padre / madre' },
+  { id: 'conyuge', label: 'Cónyuge' },
+  { id: 'hijo', label: 'Hijo / hija' },
+  { id: 'empleado', label: 'Empleado' },
+];
+
+// Un jinete menor de 18 sólo puede ir como `hijo`. La edad la vuelve a sacar el
+// servidor (con la fecha de Buenos Aires) y es el que manda; acá se calcula
+// para no ofrecer un vínculo que el servidor va a rechazar con un 422.
+export function menorDe18(nacimientoISO, hoyISO = todayISO()) {
+  const n = String(nacimientoISO ?? '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(n)) return false;
+  const [a, m, d] = n.split('-').map(Number);
+  // El cumpleaños número 18, como string: comparar fechas ISO evita el huso. El
+  // nacido un 29/02 cumple el 01/03 (su «29/02» no existe y queda antes), que
+  // es la misma regla que usa el proceso diario del backend.
+  const dieciocho = `${String(a + 18).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  return hoyISO < dieciocho;
+}
 
 // CUIT/CUIL: 11 dígitos y el módulo 11 del dígito verificador, la misma cuenta
 // que hace el backend. Se valida acá para avisar en el campo mientras se
@@ -51,9 +75,15 @@ export function parteImagen(img, nombre) {
 // Sólo van los campos que el contrato nombra. `socio` y `bonificado` viajan
 // siempre ('0' o '1') porque el default del servidor es 0 y mandarlos explícito
 // hace el pedido legible en el log; `observaciones` sólo si hay algo.
+//
+// `socioId` y `vinculo` son el pedido de bonificación (#434 etapa e): van sólo
+// con `bonificado`, y van **los dos o ninguno** — el contrato deja pasar el
+// alta sin socio por la app vieja, pero uno solo es un 422. Si falta alguno no
+// se manda ninguno: un pedido sin socio lo resuelve la Asociación, y un 422 que
+// se come las dos fotos subidas no.
 export function altaJinete({
   nombre, apellido, telefono, email, domicilio, documento, fechaNacimiento,
-  socio, bonificado, observaciones, dniFrente, dniDorso,
+  socio, bonificado, socioId, vinculo, observaciones, dniFrente, dniDorso,
 }) {
   const form = new FormData();
   form.append('nombre', String(nombre ?? '').trim());
@@ -65,6 +95,10 @@ export function altaJinete({
   form.append('fecha_nacimiento', String(fechaNacimiento ?? '').trim());
   form.append('socio', socio ? '1' : '0');
   form.append('bonificado', bonificado ? '1' : '0');
+  if (bonificado && socioId && vinculo) {
+    form.append('socio_id', String(socioId));
+    form.append('vinculo', String(vinculo));
+  }
   const obs = String(observaciones ?? '').trim();
   if (obs) form.append('observaciones', obs);
   form.append('dni_frente', parteImagen(dniFrente, 'dni_frente'));

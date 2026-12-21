@@ -10,6 +10,13 @@ jest.mock('../../src/api', () => {
     altaJinete: jest.fn(),
     mapJineteCreado: jinetes.mapJineteCreado,
     cuitValido: jinetes.cuitValido,
+    // Pieza del pedido de bonificación: la pantalla de alta las usa al
+    // renderizar, así que tienen que estar en el mock del barrel.
+    menorDe18: jinetes.menorDe18,
+    VINCULOS: jinetes.VINCULOS,
+    buscarSocios: jest.fn(() => Promise.resolve({ sugeridos: [], elegido: null, resultados: [] })),
+    mapBusquedaSocios: jest.requireActual('../../src/api/socios').mapBusquedaSocios,
+    valeBuscar: jest.requireActual('../../src/api/socios').valeBuscar,
     fetchEventosAlta: jest.fn(),
     buscarAnimalesAlta: jest.fn(),
     fetchOpcionesAlta: jest.fn(),
