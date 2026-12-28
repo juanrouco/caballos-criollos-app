@@ -2954,6 +2954,8 @@ El alta de un jinete nuevo desde la app, lo mismo que `expositores_jinetes_add.p
 | `documento` | sí | CUIT/CUIL: 11 dígitos pelados (sin guiones) con dígito verificador |
 | `fecha_nacimiento` | sí | `YYYY-MM-DD`, entre 1900-01-01 y hoy |
 | `socio`, `bonificado` | no | `0` / `1` (default `0`) |
+| `socio_id` | no (#434 e) | el `id` de un socio del padrón (de `POST /socios/buscar`): entero > 0. Solo cuenta con `bonificado=1` |
+| `vinculo` | no (#434 e) | `padre_madre`, `conyuge`, `hijo` o `empleado`; un jinete menor de 18 solo `hijo`. Solo cuenta con `bonificado=1` |
 | `observaciones` | no | texto |
 | `dni_frente`, `dni_dorso` | sí | archivos: jpeg, png o gif (se mira el contenido, no el nombre), hasta 8 MB y 16 Mpx cada uno |
 
@@ -2979,6 +2981,22 @@ Todos menos `observaciones` son de una línea: un carácter de control (CR, LF, 
 | `503` | `ocupado` | otra alta con el mismo CUIT (por la app o por la web) tiene el lock hace 5 s; reintentar |
 | `503` | `base_no_disponible` | la base no responde |
 
+**El pedido de bonificación (#434 etapa e).** Declarar `bonificado=1` **no exime**: el jinete nace con `Bonificado = 0` y un pedido
+(`BonificadoDeclarado = 1`, `Validado = 0`, `siguiente: esperar_validacion`), que la Asociación resuelve en adminexpo (bonifica con la
+DDJJ o rechaza; si bonifica, deja de deber el canon). El pedido lleva el socio que bonifica y el vínculo:
+- con `bonificado=1`, `socio_id` y `vinculo` **opcionales mientras la app vieja siga en los celulares**: sin ninguno de los dos, el pedido
+  queda sin socio y la Asociación lo elige. La app nueva tiene que mandar **los dos**: si llega uno solo, es 422;
+- si llega alguno, se valida (sin escribir nada si falla): el socio existe en el padrón, el vínculo es de la lista y un menor de 18 (a la
+  fecha de hoy en Buenos Aires) solo va como `hijo` ⇒ **422** `entrada_invalida` con `campos: ["socio_id"]` y/o `["vinculo"]`. **No** se
+  valida la categoría ni el cupo del socio: un socio JOVEN da la misma respuesta que uno ACTIVO (el alta no revela el tipo de nadie); el
+  cupo lo mira la Asociación al bonificar;
+- con `bonificado=0`, `socio_id` y `vinculo` se ignoran (ni se validan);
+- `socio_id` que no es un entero > 0 (por ejemplo `12a`) es un 400 de formato, con los demás campos.
+
+```
+422 {"error": true, "status": 422, "code": "entrada_invalida", "message": "El pedido de bonificación no es válido", "campos": ["vinculo"]}
+```
+
 **Repetidos: la misma regla que la web, en un solo lugar.** `ReglasInscripcion::JineteDocumentoOcupado` (librería de espanol) es el
 criterio de `Jinetes::GetByDocumentoNumero`: bloquea solo un jinete `Validado = 1` y `Disponible = 1` con el mismo documento. Un
 pendiente, un rechazado o uno con `Disponible = 0` **no** bloquean: la persona se puede volver a registrar, como en la web (decisión
@@ -3001,6 +3019,82 @@ falla: un 409 o un 503 no dejan archivos. El servidor necesita `upload_max_files
 **Riesgo aceptado: no hay tope de altas** (decisión P-J3). Un usuario habilitado puede dar de alta jinetes sin límite, y cada alta manda
 3 mails, 2 a la Asociación: igual que en la web. Lo acotan que haga falta una cuenta habilitada, un CUIT con dígito verificador y dos
 imágenes válidas por alta.
+
+#### `POST /socios/buscar`
+
+El buscador de socios de la pantalla de alta de jinete (#434 etapa e), para el campo «socio que lo bonifica». **Protegida**; un usuario
+no habilitado da 403 `usuario_no_habilitado`. Solo lee. Body `application/json`:
+
+```json
+{"texto": "perez"}
+```
+
+- `texto` (opcional, hasta 64 caracteres): nombre del socio (3 letras o más), número de socio o número de propietario de SRA (dígitos
+  solos: exacto, sin prefijo). Con menos de 3 letras, o vacío, no busca: `resultados: []`. A lo sumo 20 resultados, por nombre.
+- Siempre devuelve los **sugeridos de la cuenta del token**: el socio cuyo número es el `NroSocio` de la cuenta (si es único en el padrón) y
+  los socios de los propietarios que la cuenta empadronó y ya están aceptados, sin repetidos. `elegido` es el `id` si hay **exactamente uno**
+  (la app lo preselecciona); con ninguno o más de uno, `null` (con varios, mostrarlos y que el usuario toque uno). Es una comodidad: el
+  usuario puede elegir cualquier socio.
+- Para abrir la pantalla alcanza un llamado con `{"texto": ""}`: trae los sugeridos.
+
+```json
+200 {"sugeridos": [{"id": 1234, "numero": "4321", "nombre": "PEREZ JUAN"}], "elegido": 1234,
+     "resultados": [{"id": 1234, "numero": "4321", "nombre": "PEREZ JUAN"}, {"id": 1290, "numero": "5011", "nombre": "PEREZ MARIA"}]}
+```
+
+Un número de socio puede estar repetido en el padrón (dos socios distintos): la búsqueda trae los dos, cada uno con su `id` y su nombre. Lo
+que se manda en `POST /jinetes/alta` es el `id`, que no es ambiguo.
+
+| status | `code` | cuándo |
+|---|---|---|
+| `400` | `entrada_invalida` | `texto` no es un string o pasa de 64 caracteres (`campos: ["texto"]`) |
+| `401` | | sin token o token inválido |
+| `403` | `usuario_no_habilitado` | la cuenta no está habilitada |
+| `429` | `limite` | la cuenta hizo 60 búsquedas en los últimos 10 minutos, o 200 en las últimas 24 horas; `Retry-After: 600`. Mostrar «Demasiadas búsquedas, esperá unos minutos» |
+| `503` | `no_configurado` | el servidor no tiene el secreto con el que lleva la cuenta de búsquedas |
+| `503` | `base_no_disponible` | la base no responde, o no se puede contar o registrar la búsqueda (el límite falla cerrado) |
+
+**Límite por cuenta** (M-1 de security: que no se pueda bajar el padrón con un loop): **60 búsquedas cada 10 minutos y 200 cada 24 horas**, contadas
+**junto con las de la web** (la misma cuenta, el mismo registro), cada llamado cuenta, también el de `texto` vacío. Con un autocomplete y
+una pausa de ~400 ms entre teclas, dar de alta un jinete (buscar un nombre y un número) usa 3 llamados tipeando a 150 ms por tecla y 20 a 500 ms (medido en la web); la app no tiene que buscar en
+cada tecla sin pausa. Cada búsqueda deja una fila en `tblApiIntentos` (ámbito `socios_buscar`) con la cuenta y la hora, **sin el
+término**, y la primera vez que una cuenta pasa el límite en la ventana, una fila `limite`: es lo que se mira para ver abusos.
+
+**Lo que tiene que hacer la app (AltaJineteScreen, equipo de la app):** al tildar «¿Está bonificado?: Sí», mostrar el campo del socio
+(llamar `POST /socios/buscar` con `texto` vacío al abrirlo y preseleccionar `elegido`; buscar con lo que escriba el usuario) y un select
+obligatorio de vínculo (Padre / madre, Cónyuge, Hijo / hija, Empleado; si el jinete es menor de 18, solo Hijo / hija). Mandar `socio_id` y
+`vinculo` en `POST /jinetes/alta`, y mostrar los 422 nuevos junto al campo que dice `campos`.
+
+#### `GET /perfil/bonificaciones`
+
+«Mis bonificaciones» (#434 etapa f): lo que la cuenta del token ve de sus bonificaciones. **Protegida**. Solo lee. **No acepta parámetros**
+(ni query ni path: un `?id=` o `?IdUsuario=` se ignora); todo sale de la cuenta del token.
+
+- `socios`: los socios de la cuenta (los mismos «sugeridos» de `POST /socios/buscar`), ordenados por número. De cada uno: `categoria`, el
+  `cupo` y los jinetes que bonifica hoy. `cupo.menores` vale `sin_limite` (ACTIVO, VITALICIO, HONORARIO, ADHERENTE) o `no_admite` (el resto,
+  con `mayores_total` 0). `mayores_usados` cuenta como la administración al bonificar: un hijo menor de 18 no ocupa cupo de mayores.
+  Sin socios: `[]` (mostrar «Tu cuenta no está vinculada a un socio del padrón»).
+- `pedidos`: los pedidos de bonificación que **cargó esta cuenta** (`POST /jinetes/alta` o la web con `bonificado=1`), del más nuevo al más
+  viejo, a lo sumo 200. `socio` es `null` si el pedido vino sin socio (la app vieja). `estado`: `pendiente` (la administración no lo vio),
+  `bonificado`, `rechazado` o `resuelto` (cerrado sin registro de cómo; no debería pasar). `motivo` solo en `rechazado` (texto libre de la administración).
+  `vigente` solo en `bonificado`: `false` si después se dio de baja (sin el motivo de la baja). `fecha_resolucion` en `bonificado` y `rechazado`.
+
+```json
+200 {"socios": [{"id": 12, "numero": "1234", "nombre": "PEREZ JUAN", "categoria": "ACTIVO",
+                 "cupo": {"mayores_usados": 1, "mayores_total": 2, "menores": "sin_limite"},
+                 "jinetes": [{"id": 345, "apellido": "PEREZ", "nombre": "TOMAS", "vinculo": "hijo", "vinculo_texto": "Hijo / hija", "edad": 15, "desde": "2026-12-20"}]}],
+     "pedidos": [{"jinete": {"id": 678, "apellido": "GOMEZ", "nombre": "LUIS"}, "socio": {"id": 12, "numero": "1234", "nombre": "PEREZ JUAN"},
+                  "vinculo": "empleado", "fecha_alta": "2026-12-21", "estado": "rechazado", "motivo": "cupo lleno", "fecha_resolucion": "2026-12-22", "vigente": null}]}
+```
+
+| status | `code` | cuándo |
+|---|---|---|
+| `401` | | sin token o token inválido |
+| `403` | `usuario_no_habilitado` | la cuenta no está habilitada (`Estado` o `Habilitado` en 0) |
+| `503` | `base_no_disponible` | la base no responde |
+
+**Regla para la app**: `categoria` y `cupo` son solo de los socios de **tu** cuenta; el socio de un pedido **no trae categoría** (puede ser
+el socio de otra persona). No inferirla ni mostrarla. `Cache-Control: private, no-store`. La pantalla es del equipo de la app.
 
 ## Cache
 

@@ -35,7 +35,11 @@ export {
   mapJinetePago, mapOpcionesPago, mapPagoCreado, mapPago, mapJinetesNoVigentes,
   mapJinetesVigentes, mapPagos,
 } from './pagos';
-export { altaJinete, mapJineteCreado, cuitValido } from './jinetes';
+export { altaJinete, mapJineteCreado, cuitValido, menorDe18, VINCULOS } from './jinetes';
+export { buscarSocios, mapBusquedaSocios, valeBuscar, mapSocio, MAX_TEXTO } from './socios';
+export {
+  fetchBonificaciones, mapBonificaciones, VINCULOS_TEXTO,
+} from './bonificaciones';
 export { registerPushToken, bajaPushToken } from './push';
 export { enviarUso, USO_PATH } from './uso';
 export {

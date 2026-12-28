@@ -83,6 +83,7 @@ describe('MenuLayer / drawer', () => {
     expect(getByText('Mapa ACCC')).toBeTruthy();
     expect(getByText('Mi cuenta')).toBeTruthy();
     expect(getByText('Mis inscripciones')).toBeTruthy();
+    expect(getByText('Mis bonificaciones')).toBeTruthy();
     // Presencia Institucional quitada por ahora
     expect(queryByText('Presencia Institucional')).toBeNull();
   });

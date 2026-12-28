@@ -142,7 +142,7 @@ export function SectionLabel({ children, t, style }) {
 // Compartidas por las pantallas con formulario (cuenta, alta de inscripción).
 // El `accessibilityLabel` del input es su label: es por donde los tests lo
 // encuentran, y por donde un lector de pantalla lo anuncia.
-export function Field({ t, label, placeholder, value, onChange, secureTextEntry, autoComplete, keyboardType, onSubmitEditing }) {
+export function Field({ t, label, placeholder, value, onChange, secureTextEntry, autoComplete, keyboardType, onSubmitEditing, onFocus }) {
   const filled = !!String(value ?? '').trim();
   // Ver lo que se escribió en una clave. Se tipea a ciegas, en un teléfono y
   // con autocorrector apagado: sin esto, errarle una letra se paga volviendo a
@@ -164,6 +164,10 @@ export function Field({ t, label, placeholder, value, onChange, secureTextEntry,
           autoComplete={autoComplete}
           keyboardType={keyboardType}
           onSubmitEditing={onSubmitEditing}
+          // Quien necesite subir el campo cuando aparece el teclado (el
+          // buscador de socios, que muestra los resultados ABAJO del campo y
+          // quedarían tapados) se engancha acá.
+          onFocus={onFocus}
           returnKeyType={onSubmitEditing ? 'go' : 'next'}
           accessibilityLabel={label}
           style={{ flex: 1, paddingVertical: 11, color: t.text, fontFamily: fonts.body, fontSize: 14 }}
@@ -198,9 +202,10 @@ export function Field({ t, label, placeholder, value, onChange, secureTextEntry,
 // Los otros dos son de la misma familia: `keyboardShouldPersistTaps="handled"`
 // hace que el primer toque ya apriete el botón en vez de gastarse en cerrar el
 // teclado, y `keyboardDismissMode="interactive"` lo baja arrastrando.
-export function FormScroll({ children, ...rest }) {
+export const FormScroll = React.forwardRef(function FormScroll({ children, ...rest }, ref) {
   return (
     <ScrollView
+      ref={ref}
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
       keyboardDismissMode="interactive"
@@ -210,7 +215,7 @@ export function FormScroll({ children, ...rest }) {
       {children}
     </ScrollView>
   );
-}
+});
 
 export function Boton({ t, label, onPress, disabled, loading, style, accessibilityLabel }) {
   return (

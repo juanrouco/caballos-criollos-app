@@ -1,4 +1,6 @@
-import { altaJinete, mapJineteCreado, cuitValido, parteImagen } from '../../src/api/jinetes';
+import {
+  altaJinete, mapJineteCreado, cuitValido, parteImagen, menorDe18, VINCULOS,
+} from '../../src/api/jinetes';
 import { API_BASE } from '../../src/api/client';
 import { setSession, clearSession } from '../../src/api/session';
 
@@ -87,6 +89,37 @@ describe('altaJinete', () => {
     expect(f.get('bonificado')).toBe('0');
   });
 
+  // ── El pedido de bonificación (#434 etapa e) ────────────────────
+  //
+  // El contrato deja pasar el alta sin socio (la app vieja sigue en los
+  // celulares), pero con uno solo de los dos campos es un 422 — y un 422 llega
+  // con las dos fotos ya subidas. Así que van los dos o ninguno.
+  test('con bonificado van el socio y el vínculo', async () => {
+    conSesion();
+    fetch.mockResolvedValueOnce(okJson({ id: 1 }));
+    await altaJinete({ ...DATOS, bonificado: true, socioId: 1234, vinculo: 'hijo' });
+    const f = partes();
+    expect(f.get('bonificado')).toBe('1');
+    expect(f.get('socio_id')).toBe('1234');
+    expect(f.get('vinculo')).toBe('hijo');
+  });
+
+  test('con uno solo de los dos no va ninguno: eso sería un 422 seguro', async () => {
+    conSesion();
+    fetch.mockResolvedValueOnce(okJson({ id: 1 }));
+    await altaJinete({ ...DATOS, bonificado: true, socioId: 1234 });
+    expect(partes().get('socio_id')).toBeNull();
+    expect(partes().get('vinculo')).toBeNull();
+  });
+
+  test('sin bonificado no viajan, aunque estén: el servidor los ignora', async () => {
+    conSesion();
+    fetch.mockResolvedValueOnce(okJson({ id: 1 }));
+    await altaJinete({ ...DATOS, bonificado: false, socioId: 1234, vinculo: 'conyuge' });
+    expect(partes().get('socio_id')).toBeNull();
+    expect(partes().get('vinculo')).toBeNull();
+  });
+
   test('las observaciones vacías no se mandan', async () => {
     conSesion();
     fetch.mockResolvedValueOnce(okJson({ id: 1 }));
@@ -160,5 +193,33 @@ describe('los errores del alta', () => {
     conSesion();
     fetch.mockResolvedValueOnce(errJson(413, { code: 'imagen_muy_grande' }));
     await expect(altaJinete(DATOS)).rejects.toMatchObject({ code: 'imagen_muy_grande', status: 413 });
+  });
+});
+
+describe('menorDe18', () => {
+  // La edad la vuelve a sacar el servidor y es el que manda; acá se calcula
+  // para no ofrecer un vínculo que el servidor va a rechazar con un 422.
+  test('el día del cumpleaños número 18 ya no es menor', () => {
+    expect(menorDe18('2008-12-21', '2026-12-20')).toBe(true);
+    expect(menorDe18('2008-12-21', '2026-12-21')).toBe(false);
+    expect(menorDe18('2008-12-21', '2026-12-22')).toBe(false);
+  });
+
+  test('el nacido un 29/02 cumple el 01/03, como el proceso diario', () => {
+    expect(menorDe18('2008-02-29', '2026-02-28')).toBe(true);
+    expect(menorDe18('2008-02-29', '2026-03-01')).toBe(false);
+  });
+
+  test('sin fecha, o con una fecha rara, no es menor: no se inventa una edad', () => {
+    expect(menorDe18(null, '2026-12-21')).toBe(false);
+    expect(menorDe18('', '2026-12-21')).toBe(false);
+    expect(menorDe18('21/12/2008', '2026-12-21')).toBe(false);
+  });
+});
+
+describe('VINCULOS', () => {
+  test('son los cuatro del contrato, con las claves que espera el servidor', () => {
+    expect(VINCULOS.map((v) => v.id)).toEqual(['padre_madre', 'conyuge', 'hijo', 'empleado']);
+    expect(VINCULOS.every((v) => v.label)).toBe(true);
   });
 });

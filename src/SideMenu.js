@@ -15,6 +15,7 @@ import CarnetScreen from './screens/CarnetScreen';
 import PagoJineteScreen from './screens/PagoJineteScreen';
 import JinetesVigentesScreen from './screens/JinetesVigentesScreen';
 import MisPagosScreen from './screens/MisPagosScreen';
+import MisBonificacionesScreen from './screens/MisBonificacionesScreen';
 
 // Secciones con pantalla propia (overlay). Las que tienen `Component` renderizan
 // su pantalla real; el resto muestra el placeholder (SectionView).
@@ -38,6 +39,10 @@ export const SECTIONS = [
   // documento. Desde el alta se entra a la misma pantalla con el jinete puesto.
   { key: 'pagos', label: 'Jinetes no vigentes', icon: 'pago', Component: PagoJineteScreen },
   { key: 'mispagos', label: 'Mis pagos', icon: 'list', Component: MisPagosScreen },
+  // Va después de los pagos y no entre las dos listas de jinetes: es lo que
+  // explica por qué un jinete no aparece para pagar (está bonificado, o el
+  // pedido sigue pendiente), así que se lee después de haber ido a pagar.
+  { key: 'bonificaciones', label: 'Mis bonificaciones', icon: 'carnet', Component: MisBonificacionesScreen },
 ];
 
 // Todo el menú en un solo listado: accesos a las tabs del footer (con `tab`) +
